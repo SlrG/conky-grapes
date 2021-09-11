@@ -149,6 +149,7 @@ def cpu_temperature():
         '/sys/class/hwmon/hwmon1/temp0_input',
         '/sys/class/hwmon/hwmon1/temp1_input',
         '/sys/class/hwmon/hwmon1/temp2_input',
+        '/sys/class/hwmon/hwmon4/temp1_input',
         ]
     try:
         for i in temp_candidates:
