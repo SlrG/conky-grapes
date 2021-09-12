@@ -143,13 +143,8 @@ def cpu_temperature():
     """
     cpu_temp = {}
     temp_candidates = [
-        '/sys/class/hwmon/hwmon0/temp0_input',
-        '/sys/class/hwmon/hwmon0/temp1_input',
-        '/sys/class/hwmon/hwmon0/temp2_input',
-        '/sys/class/hwmon/hwmon1/temp0_input',
-        '/sys/class/hwmon/hwmon1/temp1_input',
-        '/sys/class/hwmon/hwmon1/temp2_input',
         '/sys/class/hwmon/hwmon4/temp1_input',
+        '/sys/class/hwmon/hwmon5/temp1_input',
         ]
     try:
         for i in temp_candidates:
@@ -290,7 +285,7 @@ def write_batconf():
         bg_alpha={bg_alpha},
         fg_colour=0x34cdff,
         fg_alpha=0.8,
-        x=274, y=464,
+        x=273, y=505,
         radius={radius},
         thickness={thickness},
         start_angle=180,
@@ -365,7 +360,7 @@ def write_fsconf_lua(disk, cpunb):
         bg_alpha={bg_alpha},
         fg_colour=0x34cdff,
         fg_alpha=0.8,
-        x=220, y=280,
+        x=220, y=295,
         radius={radius},
         thickness={thickness},
         start_angle=0,
@@ -421,7 +416,7 @@ def write_fsconf_conky(fs):
         adjust = 12 + ((fs_max - len(fs)) *10)
     else:
         adjust = 8 + ((fs_max - len(fs)) *10)
-    new_block = "${{font Michroma:size=10}}${{color0}}${{goto 100}}${{voffset {0}}}FILESYSTEM".format(adjust)
+    new_block = "${{font Michroma:size=10}}${{color0}}${{goto 65}}${{voffset {0}}}FILESYSTEM".format(adjust)
     conf.append(new_block)
 
     log.info('Writing FS conky config in config file')
@@ -671,7 +666,7 @@ def write_netconf_lua(interface):
         bg_alpha={bg_alpha},
         fg_colour=0x34cdff,
         fg_alpha=0.8,
-        x=290, y=335,
+        x=290, y=363,
         radius={radius},
         thickness={thickness},
         start_angle=180,
