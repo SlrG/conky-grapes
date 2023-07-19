@@ -825,7 +825,7 @@ if __name__ == "__main__":
               "\n- {}\n- {} \n\nIf you add a previous conky-grapes running,"
               " the update should be instantaneous. If conky-grapes is not"
               " running, you can activate it with following command:\n"
-              "conky -q -d -c ~/conky/conky-grapes/conky_gen.conkyrc\n\n"
+              "conky -q -d -c ~/.conky/conky-grapes/conky_gen.conkyrc\n\n"
               "If it runs but text is not aligned or font is horribly wrong"
               " (and you installed required fonts), chances are you are using an"
               " old version of freetype2 (< 2.8). The '--old' option when creating"

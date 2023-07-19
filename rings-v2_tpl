@@ -248,6 +248,7 @@ function conky_ring_stats()
 	local cs=cairo_xlib_surface_create(conky_window.display,conky_window.drawable,conky_window.visual, conky_window.width,conky_window.height)
 	
 	local cr=cairo_create(cs)	
+	cairo_scale(cr, 2.01, 1.955)
 	
 	local updates=conky_parse('${updates}')
 	update_num=tonumber(updates)
