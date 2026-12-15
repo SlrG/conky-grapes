@@ -28,6 +28,7 @@ settings = {
     title = 0x92B662,     -- section titles
     text = 0xefefef,      -- text
     ring_bg = 0x3b3b3b,
+    ring_bg_alpha = 1,    -- factor for the ring background transparency
     warn = 0xff7200,
     crit = 0xff000d,
     font_title = 'Michroma',
@@ -83,7 +84,7 @@ local function ring(cr, x, y, r, th, a0, a1, frac, colour, bg_alpha)
     cairo_set_line_width(cr, th)
     cairo_new_path(cr)
     cairo_arc(cr, x, y, r, s, e)
-    cairo_set_source_rgba(cr, rgba(S.ring_bg, bg_alpha or 0.7))
+    cairo_set_source_rgba(cr, rgba(S.ring_bg, (bg_alpha or 0.7) * S.ring_bg_alpha))
     cairo_stroke(cr)
     frac = math.max(0, math.min(1, frac or 0))
     if frac > 0 then
@@ -312,7 +313,7 @@ local function draw_cpu(cr)
             cairo_set_line_width(cr, r_out - r_in)
             cairo_new_path(cr)
             cairo_arc(cr, cx, cy, (r_in + r_out) / 2, s, e)
-            cairo_set_source_rgba(cr, rgba(S.ring_bg, 0.7))
+            cairo_set_source_rgba(cr, rgba(S.ring_bg, 0.7 * S.ring_bg_alpha))
             cairo_stroke(cr)
             -- load grows outwards from the inner edge
             local h = (r_out - r_in) * math.min(1, load / 100)
