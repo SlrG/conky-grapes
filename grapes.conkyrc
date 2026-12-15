@@ -1,0 +1,43 @@
+-- conky-grapes, fixed layout: everything is drawn by grapes.lua.
+-- create_config.py writes conky_gen.conkyrc from this file (window size
+-- for the chosen scale) and settings.lua (colours, scale).
+conky.config = {
+    background = false,
+    update_interval = 1,
+    cpu_avg_samples = 2,
+    net_avg_samples = 2,
+    diskio_avg_samples = 2,
+    double_buffer = true,
+    no_buffers = true,
+    text_buffer_size = 2048,
+
+    -- transparent window on the desktop
+    own_window = true,
+    own_window_class = 'Conky',
+    own_window_type = 'desktop',
+    own_window_transparent = true,
+    own_window_argb_visual = true,
+    own_window_argb_value = 0,
+    own_window_hints = 'undecorated,sticky,skip_taskbar,skip_pager,below',
+
+    border_inner_margin = 0,
+    border_outer_margin = 0,
+    minimum_width = 600,   --{{ WIDTH }}
+    minimum_height = 700,  --{{ HEIGHT }}
+    maximum_width = 600,   --{{ WIDTH }}
+    alignment = 'top_right',
+    gap_x = 50,
+    gap_y = 70,
+
+    draw_shades = false,
+    draw_outline = false,
+    draw_borders = false,
+    draw_graph_borders = false,
+
+    lua_load = '~/.conky/conky-grapes/grapes.lua',
+    lua_draw_hook_pre = 'conky_main',
+};
+
+-- Nothing is shown here. The hidden objects make conky collect the process
+-- lists (top, top_mem, top_io) that grapes.lua reads.
+conky.text = [[${if_match 0 == 1}${top name 1}${top_mem name 1}${top_io name 1}${endif}]];
