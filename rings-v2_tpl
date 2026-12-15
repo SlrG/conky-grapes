@@ -178,6 +178,50 @@ settings_table = {
 }
 
 require 'cairo'
+-- conky >= 1.11 ships the xlib part of the cairo bindings as its own module
+pcall(require, 'cairo_xlib')
+
+-- CPU temperature: find the sensor by name, hwmonN numbers change between
+-- boots and machines. Preferred sensor names, first match wins:
+temp_sensors={'coretemp','k10temp','zenpower','cpu_thermal','thinkpad','acpitz'}
+--{{ TEMP_SENSORS }}
+local temp_path=nil
+
+local function find_temp()
+    for _,want in ipairs(temp_sensors) do
+        for n=0,31 do
+            local dir='/sys/class/hwmon/hwmon'..n
+            local f=io.open(dir..'/name')
+            if f then
+                local name=f:read('*l')
+                f:close()
+                if name==want then
+                    local t=io.open(dir..'/temp1_input')
+                    if t then
+                        t:close()
+                        return dir..'/temp1_input'
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- ${lua cputemp} in conky, also used for the temperature ring
+function conky_cputemp()
+    if temp_path==nil then temp_path=find_temp() end
+    if not temp_path then return 0 end
+    local f=io.open(temp_path)
+    if not f then
+        temp_path=nil
+        return 0
+    end
+    local v=tonumber(f:read('*l'))
+    f:close()
+    if v==nil then return 0 end
+    return math.floor(v/1000+0.5)
+end
 
 function rgb_to_r_g_b(colour,alpha)
 	return ((colour / 0x10000) % 0x100) / 255., ((colour / 0x100) % 0x100) / 255., (colour % 0x100) / 255., alpha
@@ -248,7 +292,7 @@ function conky_ring_stats()
 	local cs=cairo_xlib_surface_create(conky_window.display,conky_window.drawable,conky_window.visual, conky_window.width,conky_window.height)
 	
 	local cr=cairo_create(cs)	
-	cairo_scale(cr, 2.01, 1.955)
+--{{ SCALE }}
 	
 	local updates=conky_parse('${updates}')
 	update_num=tonumber(updates)

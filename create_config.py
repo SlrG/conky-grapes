@@ -29,6 +29,8 @@ import sys
 from os.path import expanduser
 import logging as log
 import pathlib
+import os
+import subprocess
 
 # Inittiating variables
 home = expanduser("~")
@@ -138,28 +140,28 @@ def write_conf_blank(src, dest):
 
     write_conf(filedata, dest)
 
-def cpu_temperature():
-    """ Attempt to return the temperature of CPU
-    """
-    cpu_temp = {}
-    temp_candidates = [
-        '/sys/class/hwmon/hwmon4/temp1_input',
-        '/sys/class/hwmon/hwmon5/temp1_input',
-        ]
-    try:
-        for i in temp_candidates:
-            p = pathlib.Path(i)
-            pp = pathlib.PurePath(i)
-            log.info('Path is {}'. format(p))
-            if p.exists():
-                cpu_temp['number_hwmon'] = re.search(r'\d+$', pp.parent.name).group(0)
-                cpu_temp['number_temp'] = re.sub(r'.*(\d+).*$', r'\1', pp.name)
-                break
-    except Exception as e:
-      log.error('failed to find cpu temperature. {0}'. format(e))
+# Sensor names that carry the CPU temperature, best first. The lua script
+# looks them up by name at runtime, as hwmonN numbers change between boots.
+temp_names = ['coretemp', 'k10temp', 'zenpower', 'cpu_thermal', 'thinkpad', 'acpitz']
 
-    log.info('Temperature for cpu: {0}'.format(cpu_temp))
-    return cpu_temp
+def cpu_temperature():
+    """ Attempt to find the sensor for the CPU temperature, returns its name
+    """
+    found = []
+    for d in sorted(pathlib.Path('/sys/class/hwmon').glob('hwmon*')):
+        try:
+            name = (d / 'name').read_text().strip()
+        except OSError:
+            continue
+        log.info('Sensor {}: {}'.format(d.name, name))
+        if name in temp_names and (d / 'temp1_input').exists():
+            found.append(name)
+    found.sort(key=temp_names.index)
+    if found:
+        log.info('Temperature for cpu: sensor {0}'.format(found[0]))
+        return found[0]
+    log.warning('No temperature sensor found, the ring will stay empty.')
+    return None
 
 def cpu_number():
     """ Looks for number of CPU threads
@@ -167,14 +169,7 @@ def cpu_number():
     # beyond 6 it gets ugly
     max_cpu_display = 6
 
-    with open('/proc/cpuinfo') as f:
-        nbcpu = 0
-        for line in f:
-        # Ignore the blank line separating the information between
-        # details about two processing units
-            if line.strip():
-                if line.rstrip('\n').startswith('cpu MHz'):
-                    nbcpu += 1
+    nbcpu = os.cpu_count() or 1
 
     if nbcpu >= max_cpu_display:
         nbcpu = max_cpu_display
@@ -197,14 +192,8 @@ def route_interface():
     """ Check if the gateway interface is wifi
         as we'll need to know about that for config
     """
-    iswifi = False
-    with open('/proc/net/wireless') as f:
-        for line in f:
-            wifi = line.split(':')
-            if len(wifi) > 1:
-                log.info('wifi interface: {0}'.format(wifi[0].strip()))
-                if wifi[0].strip() == gwinterface:
-                    iswifi = True
+    iswifi = os.path.isdir('/sys/class/net/{}/wireless'.format(gwinterface))
+    log.info('Gateway interface is wifi: {0}'.format(iswifi))
     return [gwinterface, iswifi]
 
 def disk_select():
@@ -246,7 +235,7 @@ def write_batconf():
     """
     BAT = None
     log.info('Looking for battery info')
-    for i in range(2):
+    for i in range(3):
         try:
             open('/sys/class/power_supply/BAT{}/uevent'.format(i))
             BAT = i
@@ -302,30 +291,30 @@ def write_batconf():
         log.info('Writing conky BATTERY config in config file')
         if old:
             new_block = "${font Michroma:size=10}${color0}${goto 296}${voffset 32}BATTERY"
-            new_block += "\n${font}${color1}${goto 270}${voffset -22}${color1}${execi 60 acpi|head -c 12|tail -c 1}"
+            new_block += "\n${font}${color1}${goto 270}${voffset -22}${color1}"
             new_block += "\n${{font}}${{color0}}${{goto 280}}${{voffset 1}}${{color1}}${{battery_percent {arg}}}%".format(**data)
-            new_block += "\n${font}${color1}${goto 280}${color1}${execi 60 acpi|grep -Po '(?<=(: )).*?(?=, )'}"
+            new_block += "\n${{font}}${{color1}}${{goto 280}}${{color1}}${{battery_status {arg}}}".format(**data)
             new_block += "\n${font}${color1}${goto 280}${color1}${battery_time}"
         else:
             new_block = "${font Michroma:size=10}${color0}${goto 296}${voffset 38}BATTERY"
-            new_block += "\n${font}${color1}${goto 270}${voffset -22}${color1}${execi 60 acpi|head -c 12|tail -c 1}"
+            new_block += "\n${font}${color1}${goto 270}${voffset -22}${color1}"
             new_block += "\n${{font}}${{color0}}${{goto 280}}${{voffset 5}}${{color1}}${{battery_percent {arg}}}%".format(**data)
-            new_block += "\n${font}${color1}${goto 280}${color1}${execi 60 acpi|grep -Po '(?<=(: )).*?(?=, )'}"
+            new_block += "\n${{font}}${{color1}}${{goto 280}}${{color1}}${{battery_status {arg}}}".format(**data)
             new_block += "\n${font}${color1}${goto 280}${color1}${battery_time}"
 
         batconf_conky.append(new_block)
         filedata = read_conf(dest_conky)
         filedata = filedata.replace('#{{ BATTERY }}', ''.join(batconf_conky))
         write_conf(filedata, dest_conky)
-        new_block = "${font Michroma:bold:size=11}${color0}${goto 150}${voffset 30}${execi 60 cat /etc/issue.net}  ${machine}"
-        new_block += "\n${font}${color1}${goto 220}${voffset -2}${execi 60 "+working_dir+"cgucheck}"
+        new_block = "${font Michroma:bold:size=11}${color0}${goto 150}${voffset 30}${execi 3600 sed -n 's/^PRETTY_NAME=//p' /etc/os-release | tr -d '\"'}  ${machine}"
+        new_block += "\n${font}${color1}${goto 220}${voffset -2}${execi 3600 "+working_dir+"cgucheck}"
         filedata = read_conf(dest_conky)
         filedata = filedata.replace('#{{ OS }}', new_block)
         write_conf(filedata, dest_conky)
     else:
         # adjusting if no battery
-        new_block = "${font Michroma:bold:size=11}${color0}${voffset 90}${alignc}${execi 60 cat /etc/issue.net}  ${machine}"
-        new_block += "\n${font}${color1}${voffset -2}${alignc}${execi 60 "+working_dir+"cgucheck}"
+        new_block = "${font Michroma:bold:size=11}${color0}${voffset 90}${alignc}${execi 3600 sed -n 's/^PRETTY_NAME=//p' /etc/os-release | tr -d '\"'}  ${machine}"
+        new_block += "\n${font}${color1}${voffset -2}${alignc}${execi 3600 "+working_dir+"cgucheck}"
         filedata = read_conf(dest_conky)
         filedata = filedata.replace('#{{ OS }}', new_block)
         write_conf(filedata, dest_conky)
@@ -557,30 +546,21 @@ def write_diskioconf_conky():
 def write_tempconf_conky(temperature):
     """ Prepare conky config for Temperature
     """
-    tempconf = []
-
     log.info('Starting Temperature config')
-    new_block = "${voffset 12}${color1}${goto 106}${freq_g cpu0} Ghz${alignr 350}${hwmon " + temperature['number_hwmon'] + " temp " + temperature['number_temp'] + "} °C"
-    tempconf.append(new_block)
-    log.info("temperature = {}".format(tempconf))
+    new_block = "${voffset 12}${color1}${goto 106}${freq_g cpu0} Ghz${alignr 350}${lua cputemp} °C"
 
-    log.info('Writing TEMPORARY conky config in config file')
+    log.info('Writing TEMPERATURE conky config in config file')
     filedata = read_conf(dest_conky)
-    filedata = filedata.replace('#{{ TEMPERATURE }}', ''.join(tempconf))
+    filedata = filedata.replace('#{{ TEMPERATURE }}', new_block)
     write_conf(filedata, dest_conky)
 
 
 def write_tempconf_lua(temperature):
-    """ Prepare lua config for NETWORK
+    """ Prepare lua config for Temperature, read by conky_cputemp()
     """
-    tempconf_lua = []
-    data = {
-        'arg': "{} temp {}". format(temperature['number_hwmon'], temperature['number_temp'])
-        }
-
-    new_block = """\n    {{
-        name='hwmon',
-        arg='{arg}',
+    new_block = """\n    {
+        name='lua',
+        arg='cputemp',
         max=110,
         bg_colour=0x3b3b3b,
         bg_alpha=0.8,
@@ -591,20 +571,47 @@ def write_tempconf_lua(temperature):
         thickness=4,
         start_angle=0,
         end_angle=240
-    }},""".format(**data)
+    },"""
 
-    tempconf_lua.append(new_block)
-    # set temperature watch accordingly
-    tempconf_watch = 'temperature=tonumber(conky_parse("${hwmon ' + data['arg'] + '}"))'
-
-    log.info('Writing TEMPERATURE LUA config in config file')
     filedata = read_conf(dest_lua)
-    filedata = filedata.replace('--{{ TEMPERATURE }}', ''.join(tempconf_lua))
+    filedata = filedata.replace('--{{ TEMPERATURE }}', new_block)
+    filedata = filedata.replace('--{{ TEMPERATURE_WATCH }}', '    temperature=conky_cputemp()')
+    if temperature:
+        # the sensor found now goes first, the others stay as fallback
+        names = [temperature] + [n for n in temp_names if n != temperature]
+        filedata = filedata.replace('--{{ TEMP_SENSORS }}',
+            'temp_sensors={' + ','.join("'{}'".format(n) for n in names) + '}')
+    log.info('Writing TEMPERATURE LUA config in config file')
     write_conf(filedata, dest_lua)
 
-    log.info('Writing TEMPERATURE_WATCH lua config in config file')
+
+def screen_scale(scale):
+    """ Scale for the rings: the text grows with the font DPI, the rings
+    are drawn in pixels. 'auto' reads Xft.dpi (96 = 1.0).
+    """
+    if scale != 'auto':
+        return float(scale)
+    try:
+        out = subprocess.run(['xrdb', '-query'], capture_output=True, text=True, timeout=5).stdout
+        m = re.search(r'^Xft\.dpi:\s*([\d.]+)', out, re.M)
+        if m:
+            value = round(float(m.group(1)) / 96, 3)
+            log.info('Xft.dpi {} -> scale {}'.format(m.group(1), value))
+            return value
+    except (OSError, subprocess.SubprocessError) as e:
+        log.info('xrdb not usable: {}'.format(e))
+    return 1.0
+
+
+def write_scale_lua(scale):
+    """ Write ring scale in lua config
+    """
     filedata = read_conf(dest_lua)
-    filedata = filedata.replace('--{{ TEMPERATURE_WATCH }}', ''.join(tempconf_watch))
+    if scale == 1.0:
+        new_block = ''
+    else:
+        new_block = '\tcairo_scale(cr, {0}, {0})'.format(scale)
+    filedata = filedata.replace('--{{ SCALE }}', new_block)
     write_conf(filedata, dest_lua)
 
 
@@ -774,6 +781,9 @@ if __name__ == "__main__":
     parser.add_argument('--old_freetype', '--old', dest='old', action="store_true",
                         help='small adjustments for systems using older version of freetype (< 2.8). Most notably the font size decimal delimiter is changed from "." to ",". This is worth a try if you notice bad alignment of bad font display.'
                        )
+    parser.add_argument('-s', '--scale', dest='scale', default='auto',
+                        help='scale for the rings, e.g. 2 on a HiDPI screen. Default "auto" derives it from Xft.dpi.'
+                       )
     parser.add_argument('-v', '--verbose', dest='verbose', action="store_true",
                         help='verbose mode, displays gathered info as we found it.'
                        )
@@ -819,6 +829,7 @@ if __name__ == "__main__":
     write_timeconf_conky()
 
     write_batconf()
+    write_scale_lua(screen_scale(args.scale))
     write_color_lua()
 
     msg_ok = ("\n    *** Success! ***\n\nNew config files have been created:"

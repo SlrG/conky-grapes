@@ -5,6 +5,7 @@
 You can authenticate on [my gitlab server](https://gitlab.nomagic.uk/popi/conky-grapes) using your Github or Gitlab account to submit issues or merge requests.
 
 ### Updates
+- 2026-12-15: works with current conky (1.19+): loads `cairo_xlib`, finds the CPU temperature sensor by name instead of a fixed hwmon number, no more crash without WiFi, ring scale from Xft.dpi (`--scale` to override), battery status without `acpi`, OS name from `/etc/os-release`, update check once per hour.
 - 2018-07-22: changed option `--arch` to `--old` with reverse meaning, so that by default we create config for freetype >= 2.8.
 - 2018-04-04: tagging first stable as reference.
 - 2018-01-28: Activating mirror between gitlab and github for this project. Also latest updates should allow the script to work on gnome-shell (though there might still be shome issues).
