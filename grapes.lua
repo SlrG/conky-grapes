@@ -216,6 +216,23 @@ local function fit(cr, s, w)
     return s
 end
 
+-- Split s into at most two lines of width w: break after the last space,
+-- '-' or '_' that fits, else inside the word; the second line is cut if needed
+local function wrap2(cr, s, w)
+    s = trim(s)
+    if width(cr, s) <= w then return { s } end
+    local cut = 1
+    while cut < #s and width(cr, s:sub(1, cut + 1)) <= w do cut = cut + 1 end
+    local head = s:sub(1, cut)
+    local soft = head:match('^.*()[ _%-]')
+    if soft and soft > #head / 2 then cut = soft end
+    -- do not split a UTF-8 character
+    while cut > 1 and s:byte(cut + 1) and s:byte(cut + 1) >= 128 and s:byte(cut + 1) < 192 do
+        cut = cut - 1
+    end
+    return { trim(s:sub(1, cut)), fit(cr, s:sub(cut + 1), w) }
+end
+
 -- name ........ value, in a row from x1 to x2
 local function row(cr, x1, x2, y, name, value, value_w)
     value_w = value_w or 60
@@ -593,7 +610,11 @@ local function draw_filesystems(cr)
         local name = fs.mnt:match('^/run/media/[^/]+/(.+)$') or fs.mnt:match('^/media/[^/]+/(.+)$')
             or fs.mnt:match('^/mnt/(.+)$') or fs.mnt
         local value = trim(parse('${fs_used ' .. fs.mnt .. '}')) .. ' / ' .. trim(parse('${fs_size ' .. fs.mnt .. '}'))
-        row(cr, cx - 147, cx - 9, mid(cr, cy - r), name, value, width(cr, value))
+        -- a long name starts further left, at most where the CPU process names start
+        local x1 = cx - 147
+        local room = (cx - 9) - width(cr, value) - 6 - x1
+        x1 = math.max(12, x1 - math.max(0, width(cr, name) - room))
+        row(cr, x1, cx - 9, mid(cr, cy - r), name, value, width(cr, value))
     end
     title(cr, cx - 147, cy + 7, 'FILESYSTEM')
 end
@@ -615,8 +636,7 @@ local function draw_network(cr, now)
     local x1, x2 = cx + 7, cx + 161   -- own text area: Public IP + 110 px values
     -- below the title the interface, then the WiFi network name on a line
     -- of its own; Up and Down at their rings; the addresses below them
-    local yt = mid(cr, cy + 1)
-    local y_essid = mid(cr, cy + 13)
+    local yt, y_essid = mid(cr, cy + 1), { mid(cr, cy + 13) }
     local y_ip = { mid(cr, cy + 59), mid(cr, cy + 70) }
     -- the same rows in every case, only the content changes
     local ip_local = '–'
@@ -625,11 +645,16 @@ local function draw_network(cr, now)
     if not iface then
         row(cr, x1, x2, yt, 'offline', '')
     else
-        row(cr, x1, x2, yt, hw.vpn and 'VPN' or hw.wifi and 'WiFi' or 'Ethernet', iface, width(cr, iface))
+        local lines = {}
         if hw.wifi then
             local essid = S.test and S.test.essid or trim(parse('${wireless_essid ' .. iface .. '}'))
-            text(cr, x1, y_essid, fit(cr, essid, x2 - x1), 10)
+            lines = wrap2(cr, essid, x2 - x1)
+            if #lines > 1 then  -- a long name on two lines: all three lines a bit higher
+                yt, y_essid = mid(cr, cy - 6), { mid(cr, cy + 5), mid(cr, cy + 16) }
+            end
         end
+        row(cr, x1, x2, yt, hw.vpn and 'VPN' or hw.wifi and 'WiFi' or 'Ethernet', iface, width(cr, iface))
+        for k, l in ipairs(lines) do text(cr, x1, y_essid[k], l, 10) end
         ip_local = trim(parse('${addr ' .. iface .. '}'))
         for _, d in ipairs({'up', 'down'}) do
             rate[d] = trim(parse('${' .. d .. 'speed ' .. iface .. '}'))
