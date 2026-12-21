@@ -283,12 +283,13 @@ end
 
 local function filesystems()
     local list = {}
-    local f = io.open('/proc/mounts')
+    local f = io.open(S.test and S.test.mounts or '/proc/mounts')
     if not f then return list end
     for line in f:lines() do
         local dev, mnt, fs = line:match('^(%S+)%s+(%S+)%s+(%S+)')
-        if dev and dev:match('^/dev/') and not fs:match('^fuse') and fs ~= 'squashfs'
-            and not mnt:match('^/snap/') then
+        -- block devices, and ZFS datasets (pool/dataset, no /dev/ name)
+        if dev and (dev:match('^/dev/') or fs == 'zfs') and not fs:match('^fuse')
+            and fs ~= 'squashfs' and not mnt:match('^/snap/') then
             local seen = false
             for _, m in ipairs(list) do if m.dev == dev then seen = true end end
             if not seen then list[#list + 1] = { dev = dev, mnt = mnt:gsub('\\040', ' ') } end
@@ -304,11 +305,46 @@ local function filesystems()
     return list
 end
 
-local function battery()
-    for i = 0, 2 do
-        if exists('/sys/class/power_supply/BAT' .. i .. '/capacity') then return 'BAT' .. i end
+local function power_dir()
+    return S.test and S.test.power_supply or '/sys/class/power_supply'
+end
+
+-- All batteries (some ThinkPads have BAT0 and BAT1), nil without any
+local function batteries()
+    local list = {}
+    for i = 0, 3 do
+        if exists(power_dir() .. '/BAT' .. i .. '/capacity') then list[#list + 1] = 'BAT' .. i end
     end
-    return nil
+    return #list > 0 and list or nil
+end
+
+-- Several batteries as one: percent of the summed energy (or charge), the
+-- state (charging wins over discharging over the rest) and the time left
+-- from the summed power (or current); like conky's values for one battery
+local function batteries_total(list)
+    local now_sum, full_sum, rate_sum, states = 0, 0, 0, {}
+    for _, b in ipairs(list) do
+        local d = power_dir() .. '/' .. b .. '/'
+        local n = tonumber(read_line(d .. 'energy_now') or read_line(d .. 'charge_now') or '')
+        local f = tonumber(read_line(d .. 'energy_full') or read_line(d .. 'charge_full') or '')
+        local r = tonumber(read_line(d .. 'power_now') or read_line(d .. 'current_now') or '') or 0
+        if not (n and f) then  -- only the capacity in percent
+            f = 100
+            n = tonumber(read_line(d .. 'capacity') or '') or 0
+        end
+        now_sum, full_sum, rate_sum = now_sum + n, full_sum + f, rate_sum + math.abs(r)
+        states[(read_line(d .. 'status') or ''):lower()] = true
+    end
+    local pct = full_sum > 0 and math.floor(now_sum / full_sum * 100 + 0.5) or 0
+    local status = states['charging'] and 'charging' or states['discharging'] and 'discharging'
+        or states['full'] and 'full' or next(states) or ''
+    local time = ''
+    local hours = (rate_sum > 0) and ((status == 'discharging' and now_sum or
+        status == 'charging' and (full_sum - now_sum) or 0) / rate_sum) or 0
+    if hours > 0 then
+        time = string.format('%dh %dm', math.floor(hours), math.floor(hours % 1 * 60))
+    end
+    return pct, status, time
 end
 
 local function detect(now)
@@ -342,13 +378,23 @@ local function detect(now)
         hw.iface = default_iface()
         hw.wifi = hw.iface and exists('/sys/class/net/' .. hw.iface .. '/wireless') or false
     end
+    -- a VPN as default route: tun/tap (OpenVPN), WireGuard, PPP, Tailscale,
+    -- ZeroTier; tunnel devices have no hardware type (65534) or PPP (512)
+    hw.vpn = false
+    if hw.iface then
+        local typ = read_line('/sys/class/net/' .. hw.iface .. '/type')
+        hw.vpn = typ == '65534' or typ == '512' or hw.iface:match('^tun') or hw.iface:match('^tap')
+            or hw.iface:match('^wg') or hw.iface:match('^ppp') or hw.iface:match('^tailscale')
+            or hw.iface:match('^zt') or false
+        if hw.vpn then hw.wifi = false end
+    end
     if t.fs then
         hw.fs = {}
         for i, m in ipairs(t.fs) do hw.fs[i] = { mnt = m } end
     else
         hw.fs = filesystems()
     end
-    hw.bat = t.battery and 'TEST' or battery()
+    hw.bat = t.battery and 'TEST' or batteries()
 end
 
 ------------------------------------------------- slow values in background ----
@@ -578,7 +624,7 @@ local function draw_network(cr, now)
     if not iface then
         row(cr, x1, x2, yt, 'offline', '')
     else
-        row(cr, x1, x2, yt, hw.wifi and 'WiFi' or 'Ethernet', iface, width(cr, iface))
+        row(cr, x1, x2, yt, hw.vpn and 'VPN' or hw.wifi and 'WiFi' or 'Ethernet', iface, width(cr, iface))
         if hw.wifi then
             local essid = S.test and S.test.essid or trim(parse('${wireless_essid ' .. iface .. '}'))
             text(cr, x1, y_essid, fit(cr, essid, x2 - x1), 10)
@@ -652,10 +698,12 @@ local function draw_battery(cr)
     local pct, status, time
     if bat == 'TEST' then
         pct, status, time = S.test.battery, S.test.battery_status or 'discharging', '3h 12m'
+    elseif #bat == 1 then
+        pct = num(parse('${battery_percent ' .. bat[1] .. '}'))
+        status = trim(parse('${battery_status ' .. bat[1] .. '}'))
+        time = trim(parse('${battery_time ' .. bat[1] .. '}'))
     else
-        pct = num(parse('${battery_percent ' .. bat .. '}'))
-        status = trim(parse('${battery_status ' .. bat .. '}'))
-        time = trim(parse('${battery_time ' .. bat .. '}'))
+        pct, status, time = batteries_total(bat)
     end
     ring(cr, cx, cy, 20, 11, 180, 420, pct / 100,
         level_colour(pct, S.battery_warn, S.battery_crit, true), 0.8)
