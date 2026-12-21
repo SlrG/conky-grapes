@@ -556,6 +556,23 @@ function draw_cpu_segments(cr, cx, cy, loads)
             a = a + seg + gap
         end
         a = a - gap + gap_group
+        if i < n then
+            -- a small plus in the gap between two groups (P+E), turned with
+            -- the ring
+            local m = math.rad(a - gap_group / 2)
+            local px, py = cx + 80 * math.sin(m), cy - 80 * math.cos(m)
+            local tx, ty = math.cos(m), math.sin(m)    -- along the ring
+            local rx, ry = math.sin(m), -math.cos(m)   -- outwards
+            local h = 2.6
+            cairo_set_line_width(cr, 1.3)
+            cairo_set_source_rgba(cr, rgba(S.text, 0.9))
+            cairo_new_path(cr)
+            cairo_move_to(cr, px - h * tx, py - h * ty)
+            cairo_line_to(cr, px + h * tx, py + h * ty)
+            cairo_move_to(cr, px - h * rx, py - h * ry)
+            cairo_line_to(cr, px + h * rx, py + h * ry)
+            cairo_stroke(cr)
+        end
     end
 
 end
