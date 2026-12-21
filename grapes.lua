@@ -21,7 +21,7 @@ pcall(require, 'cairo_xlib')
 
 local dir = debug.getinfo(1, 'S').source:match('^@(.*/)') or './'
 
-BASE_W, BASE_H = 460, 580
+BASE_W, BASE_H = 500, 580
 
 -- Defaults, overridden by settings.lua next to this file (written by hand)
 settings = {
@@ -47,7 +47,8 @@ settings = {
     temp_warn = 70, temp_crit = 85,
     disk_warn = 93, disk_crit = 98,
     battery_warn = 30, battery_crit = 10,
-    -- test = { threads = 16, groups = {8, 8}, net = 'wifi'|'ethernet'|'none', battery = 65 }
+    -- test = { threads = 16, groups = {8, 8}, net = 'wifi'|'ethernet'|'none', battery = 65,
+    --          fs = {'/', '/home', '/boot', '/data'} }
 }
 do
     local f = loadfile(os.getenv('GRAPES_SETTINGS') or (dir .. 'settings.lua'))
@@ -128,8 +129,42 @@ local function text(cr, x, y, s, size, colour, align, font, bold)
     cairo_show_text(cr, s)
 end
 
+-- Baseline that centres text of this size vertically on height y (digit height)
+local function mid(cr, y, size, font)
+    cairo_select_font_face(cr, font or S.font_text, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL)
+    cairo_set_font_size(cr, size or 10)
+    if not ext then ext = cairo_text_extents_t:create() end
+    cairo_text_extents(cr, '0', ext)
+    return y - ext.y_bearing / 2
+end
+
+-- Width of a string in the text font
+local function width(cr, s, size)
+    cairo_select_font_face(cr, S.font_text, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL)
+    cairo_set_font_size(cr, size or 10)
+    if not ext then ext = cairo_text_extents_t:create() end
+    cairo_text_extents(cr, s, ext)
+    return ext.x_advance
+end
+
+-- A number aligned on its decimal point: the whole digits end at x, the rest
+-- ('.25%', '.0KiB', or just the unit as in '0B') starts at x.
+local function text_dot(cr, x, y, s, size)
+    local int, frac = s:match('^(%d*)(.*)$')
+    text(cr, x, y, int, size or 10, S.text, 'r')
+    if frac ~= '' then text(cr, x, y, frac, size or 10, S.text) end
+end
+
 local function title(cr, x, y, s, align)
     text(cr, x, y, s, 12.5, S.title, align, S.font_title)
+end
+
+-- Title right of the end of a ring (end angle a1, degrees, 0 = top,
+-- clockwise), vertically centred on the end of the ring
+local function title_at_end(cr, cx, cy, r, th, a1, s)
+    local a = math.rad(a1)
+    local x = cx + (r + th / 2) * math.sin(a) + 4
+    title(cr, x, mid(cr, cy - r * math.cos(a), 12.5, S.font_title), s)
 end
 
 -- Fit a string into width w (font size 11), cutting with '…'
@@ -152,6 +187,13 @@ local function row(cr, x1, x2, y, name, value, value_w)
     value_w = value_w or 60
     text(cr, x1, y, fit(cr, name, x2 - x1 - value_w - 6), 10)
     text(cr, x2, y, value, 10, S.text, 'r')
+end
+
+-- Same with the value aligned on its decimal point at xdot (default: '.00%'
+-- before x2), so that the points of all rows of a block line up
+local function row_dot(cr, x1, x2, y, name, value, value_w, xdot)
+    text(cr, x1, y, fit(cr, name, x2 - x1 - value_w - 6), 10)
+    text_dot(cr, xdot or (x2 - width(cr, '.00%')), y, value)
 end
 
 ------------------------------------------------------- hardware detect ----
@@ -194,6 +236,17 @@ local function default_iface()
     return best
 end
 
+-- Real partitions, at most FS_MAX, most interesting first: /, /home, /boot,
+-- other partitions (shorter paths first), /boot/efi only if a place is left
+local FS_MAX = 4
+local function fs_rank(mnt)
+    if mnt == '/' then return 1 end
+    if mnt == '/home' then return 2 end
+    if mnt == '/boot' then return 3 end
+    if mnt == '/boot/efi' then return 5 end
+    return 4
+end
+
 local function filesystems()
     local list = {}
     local f = io.open('/proc/mounts')
@@ -201,15 +254,19 @@ local function filesystems()
     for line in f:lines() do
         local dev, mnt, fs = line:match('^(%S+)%s+(%S+)%s+(%S+)')
         if dev and dev:match('^/dev/') and not fs:match('^fuse') and fs ~= 'squashfs'
-            and not mnt:match('^/snap/') and not mnt:match('^/boot/efi') then
+            and not mnt:match('^/snap/') then
             local seen = false
             for _, m in ipairs(list) do if m.dev == dev then seen = true end end
             if not seen then list[#list + 1] = { dev = dev, mnt = mnt:gsub('\\040', ' ') } end
         end
     end
     f:close()
-    table.sort(list, function(a, b) return #a.mnt < #b.mnt or (#a.mnt == #b.mnt and a.mnt < b.mnt) end)
-    while #list > 3 do table.remove(list) end
+    table.sort(list, function(a, b)
+        local ra, rb = fs_rank(a.mnt), fs_rank(b.mnt)
+        if ra ~= rb then return ra < rb end
+        return #a.mnt < #b.mnt or (#a.mnt == #b.mnt and a.mnt < b.mnt)
+    end)
+    while #list > FS_MAX do table.remove(list) end
     return list
 end
 
@@ -251,7 +308,12 @@ local function detect(now)
         hw.iface = default_iface()
         hw.wifi = hw.iface and exists('/sys/class/net/' .. hw.iface .. '/wireless') or false
     end
-    hw.fs = filesystems()
+    if t.fs then
+        hw.fs = {}
+        for i, m in ipairs(t.fs) do hw.fs[i] = { mnt = m } end
+    else
+        hw.fs = filesystems()
+    end
     hw.bat = t.battery and 'TEST' or battery()
 end
 
@@ -292,22 +354,28 @@ end
 -- BASE_W x BASE_H canvas; rings open towards the texts that sit inside them.
 local L = {
     cpu = { x = 165, y = 120 },
-    mem = { x = 300, y = 237 },
-    fs = { x = 182, y = 284 },
-    net = { x = 253, y = 351 },
-    io = { x = 192, y = 422 },
-    bat = { x = 252, y = 482 },
+    mem = { x = 318, y = 249 },
+    fs = { x = 190, y = 288 },
+    net = { x = 286, y = 375 },
+    io = { x = 330, y = 110 },
+    bat = { x = 268, y = 492 },
+    clock = { x = 205, y = 442 },
 }
 
--- Original style: one ring per thread (at most rings_max), from outside in
+-- Original style: one ring per thread (at most rings_max), from outside in.
+-- One text line per ring, so a ring is at most one line (11 px) wide.
+local function cpu_ring_radius(k, count)
+    local step = math.min(11, 66 / count)
+    return 90 - (k - 0.5) * step, step
+end
+
 function draw_cpu_rings(cr, cx, cy, loads)
     local count = math.min(#loads, S.rings_max)
-    local outer, inner = 90, 48
-    local step = (outer - inner) / count
+    local _, step = cpu_ring_radius(1, count)
     local th = step - 1.5
     local alpha = 0.8
     for k = 1, count do
-        local r = outer - (k - 0.5) * step
+        local r = cpu_ring_radius(k, count)
         ring(cr, cx, cy, r, th, 0, 240, loads[k] / 100, S.rings, alpha)
         alpha = alpha - 0.4 / count
     end
@@ -384,25 +452,35 @@ local function draw_cpu(cr)
 
     -- texts in the open sector (upper left)
     local x2 = cx - 13
-    text(cr, x2 - 48, cy - 98, string.format('%s GHz', trim(parse('${freq_g}'))), 10, S.text, 'r')
-    text(cr, x2, cy - 98, temp and (temp .. ' °C') or '– °C', 10, S.text, 'r')
+    -- each line centred on the top end of its ring
+    local y = mid(cr, cy - 96, 10)
+    text(cr, x2 - 48, y, string.format('%s GHz', trim(parse('${freq_g}'))), 10, S.text, 'r')
+    text(cr, x2, y, temp and (temp .. ' °C') or '– °C', 10, S.text, 'r')
     if rings_style then
         -- like the original: one line per ring
-        for k = 1, math.min(n, S.rings_max) do
-            text(cr, x2 - 48, cy - 98 + k * 11, 'CPU ' .. k, 10, S.text, 'r')
-            text(cr, x2, cy - 98 + k * 11, string.format('%d%%', loads[k]), 10, S.text, 'r')
+        local count = math.min(n, S.rings_max)
+        for k = 1, count do
+            y = mid(cr, cy - cpu_ring_radius(k, count), 10)
+            text(cr, x2 - 48, y, 'CPU ' .. k, 10, S.text, 'r')
+            text(cr, x2, y, string.format('%d%%', loads[k]), 10, S.text, 'r')
         end
     else
         local groups = hw.groups
-        text(cr, x2, cy - 84, string.format('CPU  %d%%', total), 10, S.text, 'r')
-        text(cr, x2, cy - 70, string.format('load  %.2f', load1), 10, S.text, 'r')
-        text(cr, x2, cy - 56, #groups == 2
+        text(cr, x2, mid(cr, cy - 80, 10), #groups == 2
             and string.format('%d threads  %dP+%dE', n, groups[1], groups[2])
             or string.format('%d threads', n), 10, S.text, 'r')
+        text(cr, x2, mid(cr, cy - 60, 10), string.format('CPU  %d%%', total), 10, S.text, 'r')
+        text(cr, x2, mid(cr, cy - 48, 10), string.format('load  %.2f', load1), 10, S.text, 'r')
     end
+    -- top processes: names on the left as before, values centred on the
+    -- ring centre in both directions (middle line at cy, value centred at cx)
     for k = 1, 3 do
-        row(cr, 12, cx + 11, cy - 20 + k * 11, parse('${top name ' .. k .. '}'),
-            trim(parse('${top cpu ' .. k .. '}')) .. '%', 44)
+        local y = mid(cr, cy + (k - 2) * 11)
+        text(cr, 12, y, fit(cr, parse('${top name ' .. k .. '}'), cx - 12 - 18 - 6), 10)
+        -- decimal points in one column, placed so that a value like 0.00
+        -- is centred on cx; the '%' hangs to the right
+        local xdot = cx - width(cr, '0.00') / 2 + width(cr, '0')
+        text_dot(cr, xdot, y, trim(parse('${top cpu ' .. k .. '}')) .. '%')
     end
     title(cr, 42, cy + 37, 'CPU')
 end
@@ -410,36 +488,35 @@ end
 local function draw_memory(cr)
     local cx, cy = L.mem.x, L.mem.y
     ring(cr, cx, cy, 62, 15, 180, 420, num(parse('${memperc}')) / 100, S.rings, 0.8)
-    ring(cr, cx, cy, 46, 9, 180, 420, num(parse('${swapperc}')) / 100, S.rings, 0.6)
-    title(cr, cx + 56, cy - 16, 'MEMORY')
-    local x2 = BASE_W - 18
+    ring(cr, cx, cy, 47, 12, 180, 420, num(parse('${swapperc}')) / 100, S.rings, 0.6)
+    title_at_end(cr, cx, cy, 62, 15, 420, 'MEMORY')
+    local x2 = cx + 136   -- own text area: names, SWAP / RAM values
     for k = 1, 3 do
-        row(cr, cx - 14, x2, cy - 17 + k * 11, parse('${top_mem name ' .. k .. '}'),
+        row_dot(cr, cx - 14, x2, cy - 17 + k * 11, parse('${top_mem name ' .. k .. '}'),
             trim(parse('${top_mem mem ' .. k .. '}')) .. '%', 44)
     end
-    row(cr, cx + 10, x2, cy + 45, 'SWAP', trim(parse('${swap}')) .. ' / ' .. trim(parse('${swapmax}')), 90)
-    row(cr, cx + 10, x2, cy + 59, 'RAM', trim(parse('${mem}')) .. ' / ' .. trim(parse('${memmax}')), 90)
+    row(cr, cx + 10, x2, mid(cr, cy + 47), 'SWAP', trim(parse('${swap}')) .. ' / ' .. trim(parse('${swapmax}')), 90)
+    row(cr, cx + 10, x2, mid(cr, cy + 62), 'RAM', trim(parse('${mem}')) .. ' / ' .. trim(parse('${memmax}')), 90)
 end
 
 local function draw_filesystems(cr)
+    -- one ring per partition from outside in, one text line (11 px) per ring,
+    -- each line at the top end of its ring
     local cx, cy = L.fs.x, L.fs.y
-    for k = 1, 3 do
-        local fs = hw.fs[k]
-        local r, th = 45 - (k - 1) * 10, 9 - (k - 1)
-        if fs then
-            local used = num(parse('${fs_used_perc ' .. fs.mnt .. '}'))
-            ring(cr, cx, cy, r, th, 0, 240, used / 100,
-                level_colour(used, S.disk_warn, S.disk_crit), 0.8 - (k - 1) * 0.2)
-            row(cr, 31, cx - 9, cy - 53 + k * 11, fs.mnt,
-                trim(parse('${fs_used ' .. fs.mnt .. '}')) .. ' / ' .. trim(parse('${fs_size ' .. fs.mnt .. '}')), 90)
-        else
-            ring(cr, cx, cy, r, th, 0, 240, 0, S.rings, 0.25)
-        end
+    for k, fs in ipairs(hw.fs) do
+        local r = 55 - (k - 0.5) * 11
+        local used = num(parse('${fs_used_perc ' .. fs.mnt .. '}'))
+        ring(cr, cx, cy, r, 9.5, 0, 240, used / 100,
+            level_colour(used, S.disk_warn, S.disk_crit), 0.8 - (k - 1) * 0.15)
+        row(cr, cx - 147, cx - 9, mid(cr, cy - r), fs.mnt,
+            trim(parse('${fs_used ' .. fs.mnt .. '}')) .. ' / ' .. trim(parse('${fs_size ' .. fs.mnt .. '}')), 90)
     end
-    title(cr, 31, cy + 7, 'FILESYSTEM')
+    title(cr, cx - 147, cy + 7, 'FILESYSTEM')
 end
 
 local function draw_network(cr, now)
+    -- interface below the title, then the addresses, then Up and Down at the
+    -- start of their rings
     local cx, cy = L.net.x, L.net.y
     local iface = hw.iface
     local down, up = 0, 0
@@ -447,49 +524,73 @@ local function draw_network(cr, now)
         down = num(parse('${downspeedf ' .. iface .. '}'))
         up = num(parse('${upspeedf ' .. iface .. '}'))
     end
-    ring(cr, cx, cy, 37, 12, 180, 420, down / S.net_max_kib, S.rings, 0.8)
-    ring(cr, cx, cy, 25, 8, 180, 420, up / S.net_max_kib, S.rings, 0.6)
-    title(cr, cx + 33, cy - 11, 'NETWORK')
-    local x1, x2 = cx + 7, BASE_W - 18
+    local r_down, w_down, r_up, w_up = 44.4, 14.4, 30, 9.6
+    ring(cr, cx, cy, r_down, w_down, 180, 420, down / S.net_max_kib, S.rings, 0.8)
+    ring(cr, cx, cy, r_up, w_up, 180, 420, up / S.net_max_kib, S.rings, 0.6)
+    title_at_end(cr, cx, cy, r_down, w_down, 420, 'NETWORK')
+    local x1, x2 = cx + 7, cx + 161   -- own text area: Public IP + 110 px values
+    -- interface line below the title, starting where the title starts
+    local a = math.rad(420)
+    local xt = cx + (r_down + w_down / 2) * math.sin(a) + 4
+    local yt = mid(cr, cy - 8)
+    local y_ip = { mid(cr, cy + 5), mid(cr, cy + 16) }
     -- the same rows in every case, only the content changes
+    local ip_local, txt_up, txt_down = '–', '–', '–'
     if not iface then
-        row(cr, x1, x2, cy + 16, 'offline', '')
-        row(cr, x1, x2, cy + 27, 'Down', '–')
-        row(cr, x1, x2, cy + 38, 'Up', '–')
-        row(cr, x1, x2, cy + 49, 'Local IP', '–', 100)
+        row(cr, xt, x2, yt, 'offline', '')
     else
-        local kind = hw.wifi and ('WiFi ' .. trim(parse('${wireless_essid ' .. iface .. '}'))) or 'Ethernet'
-        row(cr, x1, x2, cy + 16, kind, iface, 70)
-        row(cr, x1, x2, cy + 27, 'Down', trim(parse('${downspeed ' .. iface .. '}')) .. '  ' .. trim(parse('${totaldown ' .. iface .. '}')), 110)
-        row(cr, x1, x2, cy + 38, 'Up', trim(parse('${upspeed ' .. iface .. '}')) .. '  ' .. trim(parse('${totalup ' .. iface .. '}')), 110)
-        row(cr, x1, x2, cy + 49, 'Local IP', trim(parse('${addr ' .. iface .. '}')), 100)
+        local kind = hw.wifi and ('WiFi  ' .. trim(parse('${wireless_essid ' .. iface .. '}'))) or 'Ethernet'
+        row(cr, xt, x2, yt, kind, iface, 40)
+        ip_local = trim(parse('${addr ' .. iface .. '}'))
+        txt_up = trim(parse('${upspeed ' .. iface .. '}')) .. '  ' .. trim(parse('${totalup ' .. iface .. '}'))
+        txt_down = trim(parse('${downspeed ' .. iface .. '}')) .. '  ' .. trim(parse('${totaldown ' .. iface .. '}'))
     end
+    row(cr, x1, x2, y_ip[1], 'Local IP', ip_local, 100)
     if S.public_ip then
         local ip = iface and background('ip',
             "wget -q -T 10 -O - http://checkip.dyndns.org | sed -e 's/[^0-9.]//g'", 3600, now)
-        row(cr, x1, x2, cy + 60, 'Public IP', (ip and ip ~= '') and ip or '–', 100)
+        row(cr, x1, x2, y_ip[2], 'Public IP', (ip and ip ~= '') and ip or '–', 100)
     end
+    row(cr, x1, x2, mid(cr, cy + r_up), 'Up', txt_up, 110)
+    row(cr, x1, x2, mid(cr, cy + r_down), 'Down', txt_down, 110)
 end
 
 local function draw_io(cr)
+    -- like the original: rings start at the bottom, one process at the start
+    -- of each ring, disk read/write inside the rings
     local cx, cy = L.io.x, L.io.y
+    local radii, widths = {55, 42, 30}, {12, 11, 10}
+    local x2 = cx + 150   -- own text area: 16-char name and 100.00% / 1023.0MiB
+    -- one decimal point column for the whole block, wide enough for '.0MiB'
+    local xdot = x2 - width(cr, '.0MiB')
     for k = 1, 3 do
-        ring(cr, cx, cy, 34 - (k - 1) * 9, 8 - (k - 1), 0, 240,
-            num(parse('${top_io io_perc ' .. k .. '}')) / 100, S.rings, 0.8 - (k - 1) * 0.2)
+        local r = radii[k]
+        local pct = trim(parse('${top_io io_perc ' .. k .. '}'))
+        ring(cr, cx, cy, r, widths[k], 180, 420, num(pct) / 100, S.rings, 0.8 - (k - 1) * 0.2)
+        row_dot(cr, cx + 8, x2, mid(cr, cy + r), parse('${top_io name ' .. k .. '}'), pct .. '%', 44, xdot)
     end
-    -- texts below the clock, left of the rings
-    local x1, x2 = 31, cx - 42
-    title(cr, x2, cy + 32, 'IO', 'r')
-    row(cr, x1, x2, cy + 47, 'read', trim(parse('${diskio_read}')), 50)
-    row(cr, x1, x2, cy + 58, 'write', trim(parse('${diskio_write}')), 50)
-    for k = 1, 3 do
-        row(cr, x1, x2, cy + 58 + k * 11, parse('${top_io name ' .. k .. '}'),
-            trim(parse('${top_io io_perc ' .. k .. '}')) .. '%', 36)
+    title_at_end(cr, cx, cy, radii[1], widths[1], 420, 'IO TOP')
+    -- disk rates: always one decimal, the point in the column of the
+    -- percentages and the unit in a column of its own, so nothing jumps
+    local xunit = xdot + width(cr, '.0') + 3
+    for i, d in ipairs({{'disk writes', 'write', -4}, {'disk reads', 'read', 8}}) do
+        local y = mid(cr, cy + d[3])
+        local v = trim(parse('${diskio_' .. d[2] .. '}'))
+        local n, unit = v:match('^([%d.]+)%s*(%a*)$')
+        text(cr, cx - 6, y, d[1], 10)
+        text_dot(cr, xdot, y, string.format('%.1f', tonumber(n) or 0))
+        text(cr, xunit, y, unit or '', 10)
     end
 end
 
 local function draw_battery(cr)
     local cx, cy = L.bat.x, L.bat.y
+    -- centre dot as in the original, drawn always (without a battery it is
+    -- the last grape); the battery ring around it only with a battery
+    cairo_new_path(cr)
+    cairo_arc(cr, cx, cy, 11.5, 0, 2 * math.pi)
+    cairo_set_source_rgba(cr, rgba(S.ring_bg, 0.6 * S.ring_bg_alpha))
+    cairo_fill(cr)
     local bat = hw.bat
     if not bat then return end
     local pct, status, time
@@ -503,13 +604,60 @@ local function draw_battery(cr)
     ring(cr, cx, cy, 20, 11, 180, 420, pct / 100,
         level_colour(pct, S.battery_warn, S.battery_crit, true), 0.8)
     title(cr, cx + 23, cy + 4, 'BATTERY')
-    text(cr, cx + 25, cy + 19, string.format('%d %%  %s', pct, status), 10)
-    text(cr, cx + 25, cy + 30, time, 10)
+    -- in the centre dot the first letter of the state, as in the original:
+    -- F(ull), D(ischarging), C(harging), ...
+    local letter = (status or ''):match('%a')
+    if letter then
+        text(cr, cx, mid(cr, cy, 11), letter:upper(), 11, 0xffffff, 'c')
+    end
+    -- at the start of the ring (bottom), like memory and network
+    text(cr, cx + 7, mid(cr, cy + 20), string.format('%d %%  %s', pct, status), 10)
+    text(cr, cx + 7, mid(cr, cy + 32), time, 10)
+end
+
+-- Scale on a ring from a0 to a1 (degrees, 0 = top, clockwise): ticks from
+-- the outer edge inwards, n divisions, every `major`-th tick longer (major
+-- nil: all short). Ticks on the filled part (up to frac) in the ring
+-- background colour, on the empty part in the ring colour.
+local function ticks(cr, cx, cy, r, th, a0, a1, n, major, frac)
+    local r_out = r + th / 2
+    cairo_set_line_width(cr, 1)
+    for i = 0, n do
+        local a = math.rad(a0 + (a1 - a0) * i / n)
+        local len = (major and i % major == 0) and th * 0.35 or th * 0.22
+        local filled = i / n < (frac or 0)
+        cairo_set_source_rgba(cr, rgba(filled and S.ring_bg or S.rings, 1))
+        cairo_new_path(cr)
+        cairo_move_to(cr, cx + r_out * math.sin(a), cy - r_out * math.cos(a))
+        cairo_line_to(cr, cx + (r_out - len) * math.sin(a), cy - (r_out - len) * math.cos(a))
+        cairo_stroke(cr)
+    end
 end
 
 local function draw_clock(cr)
-    text(cr, 168, 386, os.date('%a %x'), 13, S.title, 'r', S.font_title)
-    text(cr, 150, 414, os.date('%H:%M'), 26, S.text, 'r', S.font_title)
+    -- rings of the original sizes (radii 10 / 19 / 31), 20 % larger, in the
+    -- order of the original: seconds outside, minutes, hours inside; the
+    -- texts lie in the open sector at the upper left
+    local cx, cy, k = L.clock.x, L.clock.y, 1.2
+    local t = os.date('*t')
+    ring(cr, cx, cy, 31 * k, 12 * k, 0, 240, t.sec / 60, S.rings, 0.8)
+    ring(cr, cx, cy, 19 * k, 9 * k, 0, 240, t.min / 60, S.rings, 0.6)
+    ring(cr, cx, cy, 10 * k, 6 * k, 0, 240, t.hour / 24, S.rings, 0.4)
+    -- scales: every second (longer every 5 s), every 5 min (longer every 15),
+    -- every hour (longer every 6 h)
+    ticks(cr, cx, cy, 31 * k, 12 * k, 0, 240, 60, 5, t.sec / 60)
+    ticks(cr, cx, cy, 19 * k, 9 * k, 0, 240, 12, 3, t.min / 60)
+    ticks(cr, cx, cy, 10 * k, 6 * k, 0, 240, 24, 6, t.hour / 24)
+    -- date and time as the system language writes them (LC_TIME, conky's
+    -- %x and %X with seconds), right-aligned just left of the ring starts
+    -- (top); the top of the date level with the top of the outer ring
+    local xr = cx - 9
+    local top = cy - (31 + 6) * k
+    local y_date = top + mid(cr, 0, 13, S.font_title)   -- centre of the date
+    text(cr, xr, mid(cr, y_date, 13, S.font_title), trim(parse('${time %a %x}')),
+        13, S.title, 'r', S.font_title)
+    text(cr, xr, mid(cr, y_date + 22, 22, S.font_title), trim(parse('${time %X}')),
+        22, S.text, 'r', S.font_title)
 end
 
 local function draw_system(cr, now)
@@ -526,13 +674,13 @@ local function draw_system(cr, now)
         hw.os_name = os_name or 'Linux'
         os_name = hw.os_name
     end
-    text(cr, 225, 548, os_name .. '  ' .. trim(parse('${machine}')), 14, S.title, 'c', S.font_title)
+    text(cr, BASE_W / 2, 556, os_name .. '  ' .. trim(parse('${machine}')), 14, S.title, 'c', S.font_title)
     if S.updates then
         local n = background('updates',
             "apt-get dist-upgrade -s --quiet=2 2>/dev/null | grep -c '^Inst'", 3600, now)
         n = tonumber(n)
         if n and n > 0 then
-            text(cr, 225, 565, n .. ' updates pending', 10, S.text, 'c')
+            text(cr, BASE_W / 2, 573, n .. ' updates pending', 10, S.text, 'c')
         end
     end
 end
