@@ -34,7 +34,7 @@ Four themes are included, each made for one kind of background (`./configure.py 
 | **`green`: green** | **`purple`: light, the colours of the original README** |
 | ![theme green](screenshot-green.png) | ![theme purple](screenshot-purple.png) |
 
-_The screenshots use test values (4 threads, 75 °C, battery, three filesystems): see `test` below. The backgrounds are the moon picture of `sample1.jpeg`, the Linux Mint wallpapers `sele_ring` and `sele_ring_green`, and a plain light background for the colours of the original README (popindavibe/conky-grapes)._
+_The screenshots use test values (4 threads, 75 °C, battery, three filesystems): see `test` below. The backgrounds are the moon picture of `sample1.jpeg`, the Linux Mint wallpapers `sele_ring` and `sele_ring_green`, and the Statue of Liberty picture of the original README (popindavibe/conky-grapes)._
 
 ## Why use it
 To tune up your desktop of course! It is under [GPLv3 License](gpl-3.0.txt), so feel free to use, study, improve and share as you please.
