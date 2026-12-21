@@ -43,6 +43,7 @@ COLOUR_KEYS = (('rings', 'rings', 'rings'),
 
 THEMES = Path(__file__).resolve().parent / 'themes'
 ALPHA = 'ring_bg_alpha'  # opacity factor of the ring background, 0 to 1
+OWN = 'own'              # answer to the theme question for single colours
 
 # the names of the former create_config.py
 COLOURS = {
@@ -443,14 +444,19 @@ def main():
     new_colours = dict(colours)
     new_colours.update(colour_args)
     if ask_all:
-        names = themes()
+        names = [n for n in themes() if n != OWN]
         if names:
+            # the theme the current colours come from, else own colours
+            current_theme = next((n for n in names if all(
+                colours.get(k) == v for k, v in load_theme(n).items())), OWN)
+            choices = names + [OWN]
             while True:
-                answer = input('Theme ({}, Enter = choose single colours) []: '.format(', '.join(names))).strip()
-                if not answer or answer in names:
+                answer = input('Theme ({}; {} = single colours) [{}]: '.format(
+                    ', '.join(names), OWN, current_theme)).strip() or current_theme
+                if answer in choices:
                     break
-                print('  please enter one of: ' + ', '.join(names))
-            if answer:
+                print('  please enter one of: ' + ', '.join(choices))
+            if answer != OWN:
                 theme_values = load_theme(answer)
                 new_colours.update(theme_values)
         if not theme_values:  # a theme sets all colours, single ones only without it
