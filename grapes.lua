@@ -566,9 +566,11 @@ local function draw_network(cr, now)
     ring(cr, cx, cy, r_up, w_up, 180, 420, up / S.net_max_kib, S.rings, 0.6)
     title_at_end(cr, cx, cy, r_down, w_down, 420, 'NETWORK')
     local x1, x2 = cx + 7, cx + 161   -- own text area: Public IP + 110 px values
-    -- interface line below the title, starting with the other lines
+    -- below the title the interface, then the WiFi network name on a line
+    -- of its own; Up and Down at their rings; the addresses below them
     local yt = mid(cr, cy - 8)
-    local y_ip = { mid(cr, cy + 5), mid(cr, cy + 16) }
+    local y_essid = mid(cr, cy + 5)
+    local y_ip = { mid(cr, cy + 59), mid(cr, cy + 70) }
     -- the same rows in every case, only the content changes
     local ip_local = '–'
     local rate = { up = '–', down = '–' }
@@ -576,12 +578,10 @@ local function draw_network(cr, now)
     if not iface then
         row(cr, x1, x2, yt, 'offline', '')
     else
+        row(cr, x1, x2, yt, hw.wifi and 'WiFi' or 'Ethernet', iface, width(cr, iface))
         if hw.wifi then
-            -- like the original: the network name, which needs the whole line
             local essid = S.test and S.test.essid or trim(parse('${wireless_essid ' .. iface .. '}'))
-            text(cr, x1, yt, fit(cr, 'WiFi  ' .. essid, x2 - x1), 10)
-        else
-            row(cr, x1, x2, yt, 'Ethernet', iface, width(cr, iface))
+            text(cr, x1, y_essid, fit(cr, essid, x2 - x1), 10)
         end
         ip_local = trim(parse('${addr ' .. iface .. '}'))
         for _, d in ipairs({'up', 'down'}) do
