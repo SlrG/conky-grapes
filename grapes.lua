@@ -51,6 +51,8 @@ settings = {
     temp_sensors = {'coretemp', 'k10temp', 'zenpower', 'cpu_thermal', 'thinkpad', 'acpitz'},
     temp_warn = 70, temp_crit = 85,
     disk_warn = 93, disk_crit = 98,
+    ram_warn = 80, ram_crit = 95,
+    swap_warn = 50, swap_crit = 80,
     battery_warn = 30, battery_crit = 10,
     -- test = { threads = 16, groups = {8, 8}, net = 'wifi'|'ethernet'|'none', battery = 65,
     --          fs = {'/', '/home', '/boot', '/data'} }
@@ -69,7 +71,8 @@ local S = settings
 ---------------------------------------------------------------- helpers ----
 
 local function trim(s) return (s or ''):match('^%s*(.-)%s*$') end
-local function num(s) return tonumber(trim(s)) or 0 end
+-- conky writes numbers in the format of the language (12,3 in German)
+local function num(s) return tonumber((trim(s):gsub(',', '.'))) or 0 end
 local function parse(s) return conky_parse(s) or '' end
 
 local function read_line(path)
@@ -601,8 +604,11 @@ end
 
 local function draw_memory(cr)
     local cx, cy = L.mem.x, L.mem.y
-    ring(cr, cx, cy, 62, 15, 180, 420, num(parse('${memperc}')) / 100, S.rings, 0.8)
-    ring(cr, cx, cy, 47, 12, 180, 420, num(parse('${swapperc}')) / 100, S.rings, 0.6)
+    local t = S.test or {}
+    local ram = t.ram or num(parse('${memperc}'))
+    local swap = t.swap or num(parse('${swapperc}'))
+    ring(cr, cx, cy, 62, 15, 180, 420, ram / 100, level_colour(ram, S.ram_warn, S.ram_crit), 0.8)
+    ring(cr, cx, cy, 47, 12, 180, 420, swap / 100, level_colour(swap, S.swap_warn, S.swap_crit), 0.6)
     title_at_end(cr, cx, cy, 62, 15, 420, 'MEMORY')
     local x2 = cx + 140   -- own text area: names, SWAP / RAM values
     for k = 1, 3 do
@@ -725,9 +731,10 @@ local function draw_io(cr)
     for i, d in ipairs({{'disk writes', 'write', -4}, {'disk reads', 'read', 8}}) do
         local y = mid(cr, cy + d[3])
         local v = trim(parse('${diskio_' .. d[2] .. '}'))
-        local n, unit = v:match('^([%d.]+)%s*(%a*)$')
+        local n, unit = v:match('^([%d.,]+)%s*(%a*)$')
         text(cr, cx - 6, y, d[1], 10)
-        text_dot(cr, xdot, y, string.format('%.1f', tonumber(n) or 0))
+        -- one decimal; inside conky string.format uses the separator of the language too
+        text_dot(cr, xdot, y, string.format('%.1f', num(n or '0')))
         text(cr, xunit, y, unit or '', 10)
     end
 end
