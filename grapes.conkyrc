@@ -4,7 +4,7 @@
 ---------- placement: edit these values, or run ./configure.py, which asks ----
 local pos_x = 50     -- left edge, pixels from the left of the screen
 local pos_y = 70     -- top edge, pixels from the top of the screen
-local scale = 130    -- size in percent, 100 = design size of 512 x 590 px
+local scale = 100    -- size in percent, 100 = design size of 512 x 590 px
 -----------------------------------------------------------------------------
 
 -- canvas of grapes.lua (BASE_W, BASE_H) at the chosen scale

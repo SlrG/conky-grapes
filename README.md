@@ -26,9 +26,15 @@ and battery when relevant.
 * Colours that are easy to adapt to different backgrounds (in `settings.lua`, see the defaults at the top of `grapes.lua`).
 * Possibility to select different colors for the rings, the section titles, the text and the ring background, with `configure.py` (names, web colour codes or RGB values).
 
-![conky-grapes](screenshot.png)
+Four themes are included, each made for one kind of background (`./configure.py --theme NAME`):
 
-_The screenshot recreates the colours and the background of the original `sample1.jpeg` (`rings = 0x165cc4, title = 0x8fd3ff, text = 0xefefef`) and uses test values (4 threads, 75 °C, battery, three filesystems): see `test` below._
+| `blue`: dark blue, the colours of `sample1.jpeg` | `dark`: dark or almost black |
+|---|---|
+| ![theme blue](screenshot.png) | ![theme dark](screenshot-dark.png) |
+| **`green`: green** | **`purple`: light, the colours of the original README** |
+| ![theme green](screenshot-green.png) | ![theme purple](screenshot-purple.png) |
+
+_The screenshots use test values (4 threads, 75 °C, battery, three filesystems): see `test` below. The backgrounds are the moon picture of `sample1.jpeg`, the Linux Mint wallpapers `sele_ring` and `sele_ring_green`, and a plain light background for the colours of the original README (popindavibe/conky-grapes)._
 
 ## Why use it
 To tune up your desktop of course! It is under [GPLv3 License](gpl-3.0.txt), so feel free to use, study, improve and share as you please.
@@ -40,7 +46,8 @@ To tune up your desktop of course! It is under [GPLv3 License](gpl-3.0.txt), so 
   - clone this repo to ~/.conky/conky-grapes
   - install the fonts
   - set the top left corner and the size: run `./configure.py`, which asks for them (`-h` shows the options), or edit `pos_x`, `pos_y` and `scale` at the top of `grapes.conkyrc`. The design size is 512 x 590 px at scale 100. `configure.py` stops a conky running with `grapes.conkyrc` before it writes the file and starts it again afterwards; after editing by hand, restart conky yourself (conky 1.22 can crash when it reloads the changed file on its own)
-  - optional: colours with `./configure.py --rings blue --title '#8fd3ff' --text 239,239,239 --ring-bg 3b3b3b`: a name (`--list-colours` shows them), a web colour code (`#165cc4`, `#16c`) or RGB values (`22,92,196`). They are written into `settings.lua` next to `grapes.lua`, other lines there are kept, and a running conky is restarted. `./configure.py` without options asks for them too.
+  - optional: a theme with `./configure.py --theme dark` (or `blue`, `green`, `purple`; the files are in `themes/`), which writes its colours into `settings.lua`. A new theme is just another file there.
+  - optional: single colours with `./configure.py --rings blue --title '#8fd3ff' --text 239,239,239 --ring-bg 3b3b3b --ring-bg-alpha 0.8`; colours given together with `--theme` take precedence over it. Colours are a name (`--list-colours` shows them), a web colour code (`#165cc4`, `#16c`) or RGB values (`22,92,196`). They are written into `settings.lua` next to `grapes.lua`, other lines there are kept, and a running conky is restarted. `./configure.py` without options asks for them too.
   - other options by hand in `settings.lua`, e.g. `return { rings = 0x43d2e5, cpu_style = 'segments' }` (defaults at the top of `grapes.lua`)
   - for testing the layout on another machine: `test = { threads = 16, groups = {8, 8}, net = 'wifi', battery = 64, temp = 52, fs = {'/', '/home', '/boot', '/data'} }` in `settings.lua` pretends this hardware; another settings file can be given with the environment variable `GRAPES_SETTINGS`
   - start it with `conky -q -d -c ~/.conky/conky-grapes/grapes.conkyrc`

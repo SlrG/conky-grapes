@@ -11,7 +11,9 @@ environment (conky can crash when it reloads a changed file by itself, and
 it does not notice a changed settings.lua at all).
 
 Colours are a name (--list-colours), a web colour code (#165cc4, 165cc4,
-#16c) or RGB values from 0 to 255 (22,92,196 or rgb(22,92,196)).
+#16c) or RGB values from 0 to 255 (22,92,196 or rgb(22,92,196)). A theme
+from the themes folder (--theme dark, --theme green) sets all colours at
+once; colour options given as well take precedence.
 
 Without arguments every value is asked for, with the current one as the
 default. With any of the options only the values given are changed; with
@@ -38,6 +40,9 @@ COLOUR_KEYS = (('rings', 'rings', 'rings'),
                ('title', 'title', 'section titles'),
                ('text', 'text', 'text'),
                ('ring_bg', 'ring-bg', 'ring background'))
+
+THEMES = Path(__file__).resolve().parent / 'themes'
+ALPHA = 'ring_bg_alpha'  # opacity factor of the ring background, 0 to 1
 
 # the names of the former create_config.py
 COLOURS = {
@@ -79,11 +84,46 @@ def colour_arg(value):
         raise argparse.ArgumentTypeError(str(e))
 
 
+def alpha_arg(value):
+    try:
+        a = float(value)
+    except ValueError:
+        a = -1
+    if not 0 <= a <= 1:
+        raise argparse.ArgumentTypeError('not a value from 0 to 1: {!r}'.format(value))
+    return a
+
+
+def themes():
+    return sorted(p.stem for p in THEMES.glob('*.lua')) if THEMES.is_dir() else []
+
+
+def theme_arg(value):
+    if value not in themes():
+        raise argparse.ArgumentTypeError('no theme {!r} (themes: {})'.format(
+            value, ', '.join(themes()) or 'none found in ' + str(THEMES)))
+    return value
+
+
+def load_theme(name):
+    """Colours and ring_bg_alpha set in themes/<name>.lua."""
+    return read_colours((THEMES / (name + '.lua')).read_text(), {}, only_set=True)
+
+
 def colour_name(c):
     """'#92b662 (mintgreen)' for messages."""
     h = '{:06x}'.format(c)
     names = [n for n, v in COLOURS.items() if v == h]
     return '#' + h + (' ({})'.format(names[0]) if names else '')
+
+
+def describe(values):
+    """'rings #92b662 (mintgreen), ..., ring background ... 30 % opaque' for messages."""
+    parts = ['{} {}'.format(what, colour_name(values[key]))
+             for key, _, what in COLOUR_KEYS if key in values]
+    if ALPHA in values:
+        parts.append('{:g} % opaque'.format(values[ALPHA] * 100))
+    return ', '.join(parts)
 
 
 def lua_dir(conkyrc_text, conkyrc):
@@ -110,24 +150,28 @@ def _setting_matches(text, key):
 
 def default_colours(lua_file):
     """Defaults from the settings table at the top of grapes.lua."""
-    values = {'rings': 0x92b662, 'title': 0x92b662, 'text': 0xefefef, 'ring_bg': 0x3b3b3b}
+    values = {'rings': 0x92b662, 'title': 0x92b662, 'text': 0xefefef, 'ring_bg': 0x3b3b3b,
+              ALPHA: 1.0}
     try:
         text = lua_file.read_text()
     except OSError:
         return values
     for key in values:
-        m = re.search(r'^\s*{}\s*=\s*0x([0-9a-fA-F]{{6}})'.format(key), text, re.M)
+        m = re.search(r'^\s*{}\s*=\s*(0x[0-9a-fA-F]{{6}}|[\d.]+)'.format(key), text, re.M)
         if m:
-            values[key] = int(m.group(1), 16)
+            values[key] = float(m.group(1)) if key == ALPHA else int(m.group(1), 16)
     return values
 
 
-def read_colours(text, defaults):
-    values = dict(defaults)
-    for key in values:
+def read_colours(text, defaults, only_set=False):
+    """Colours and ring_bg_alpha from a settings file over the defaults
+    (only_set: only the values the file sets)."""
+    values = {} if only_set else dict(defaults)
+    for key in [k for k, _, _ in COLOUR_KEYS] + [ALPHA]:
         for m in _setting_matches(text, key):
             try:
-                values[key] = int(m.group(2).strip(), 0)
+                v = m.group(2).strip()
+                values[key] = float(v) if key == ALPHA else int(v, 0)
             except ValueError:
                 pass
     return values
@@ -139,7 +183,7 @@ def write_colours(text, changes):
         text = 'return {\n}\n'
     missing = []
     for key, value in changes.items():
-        new = '0x{:06x}'.format(value)
+        new = '{:g}'.format(value) if key == ALPHA else '0x{:06x}'.format(value)
         found = _setting_matches(text, key)
         if found:
             m = found[-1]  # the last one wins in a Lua table
@@ -309,8 +353,13 @@ def main():
     for key, opt, what in COLOUR_KEYS:
         parser.add_argument('--' + opt, type=colour_arg, metavar='COLOUR', dest=key,
                             help='colour of the {}'.format(what))
+    parser.add_argument('--ring-bg-alpha', type=alpha_arg, metavar='0..1', dest=ALPHA,
+                        help='opacity of the ring background, 1 = opaque')
+    parser.add_argument('-t', '--theme', type=theme_arg,
+                        help='set all colours from themes/THEME.lua ({})'.format(
+                            ', '.join(themes()) or 'none found'))
     parser.add_argument('--list-colours', '--list-colors', action='store_true',
-                        help='show the colour names and exit')
+                        help='show the colour names and themes and exit')
     parser.add_argument('-f', '--file', type=Path, default=CONKYRC,
                         help='conky configuration to change (default: %(default)s)')
     parser.add_argument('--settings', type=Path,
@@ -325,14 +374,20 @@ def main():
 
     if args.list_colours:
         width = max(len(n) for n in COLOURS)
+        print('Colours:')
         for name, h in COLOURS.items():
             print('  {:{}}  #{}'.format(name, width, h))
+        print('Themes (--theme):')
+        for name in themes():
+            print('  {:{}}  {}'.format(name, width, describe(load_theme(name))))
         return
 
     text = args.file.read_text()
     current, base = read_settings(text)
-    colour_args = {key: getattr(args, key) for key, _, _ in COLOUR_KEYS
-                   if getattr(args, key) is not None}
+    theme_values = load_theme(args.theme) if args.theme else {}
+    colour_args = dict(theme_values)
+    colour_args.update({key: getattr(args, key) for key in [k for k, _, _ in COLOUR_KEYS] + [ALPHA]
+                        if getattr(args, key) is not None})
     position_given = (args.x, args.y, args.scale) != (None, None, None)
     ask_all = not position_given and not colour_args
     procs = [] if args.no_restart else running_conkys(args.file)
@@ -388,9 +443,28 @@ def main():
     new_colours = dict(colours)
     new_colours.update(colour_args)
     if ask_all:
+        names = themes()
+        if names:
+            while True:
+                answer = input('Theme ({}, Enter = none) []: '.format(', '.join(names))).strip()
+                if not answer or answer in names:
+                    break
+                print('  please enter one of: ' + ', '.join(names))
+            if answer:
+                theme_values = load_theme(answer)
+                new_colours.update(theme_values)
         print('Colours: a name (--list-colours shows them), #rrggbb or r,g,b:')
         for key, _, what in COLOUR_KEYS:
-            new_colours[key] = ask_colour('  ' + what, colours[key])
+            new_colours[key] = ask_colour('  ' + what, new_colours[key])
+        while True:
+            answer = input('  ring background opacity, 0 to 1 [{:g}]: '.format(new_colours[ALPHA])).strip()
+            if not answer:
+                break
+            try:
+                new_colours[ALPHA] = alpha_arg(answer)
+                break
+            except argparse.ArgumentTypeError as e:
+                print('  ' + str(e))
 
     if not SCALE_RANGE[0] <= scale <= SCALE_RANGE[1]:
         sys.exit('scale must be from {} to {}'.format(*SCALE_RANGE))
@@ -399,7 +473,11 @@ def main():
 
     new = {'pos_x': ox + x, 'pos_y': oy + y, 'scale': scale}
     position_changed = new != current
-    colour_changes = {k: v for k, v in new_colours.items() if v != colours[k]}
+    # a theme writes all its values, so settings.lua shows the whole theme
+    colour_changes = {k: v for k, v in new_colours.items() if v != colours[k] or k in theme_values}
+    new_settings_text = write_colours(settings_text, colour_changes) if colour_changes else settings_text
+    if new_settings_text == settings_text:
+        colour_changes = {}
 
     if ask_all or position_given:
         w, h = size(base, scale)
@@ -411,8 +489,7 @@ def main():
                 print('Warning: it does not fit on {} ({}x{}): {} px too wide, {} px too high.'
                       .format(name, mw, mh, max(x + w - mw, 0), max(y + h - mh, 0)))
     if colour_args or ask_all:
-        print('Colours: ' + ', '.join('{} {}'.format(what, colour_name(new_colours[key]))
-                                      for key, _, what in COLOUR_KEYS))
+        print('Colours: ' + describe(new_colours))
 
     if not position_changed and not colour_changes:
         print('No change.')
@@ -425,7 +502,7 @@ def main():
         args.file.write_text(write_settings(text, new))
         print('Written to {}.'.format(args.file))
     if colour_changes:
-        settings_file.write_text(write_colours(settings_text, colour_changes))
+        settings_file.write_text(new_settings_text)
         print('Written to {}.'.format(settings_file))
     if procs:
         start(procs)
