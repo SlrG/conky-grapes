@@ -318,11 +318,11 @@ local function batteries()
     return #list > 0 and list or nil
 end
 
--- Several batteries as one: percent of the summed energy (or charge), the
+-- Several batteries as one: percent of each and of the summed energy (or charge), the
 -- state (charging wins over discharging over the rest) and the time left
 -- from the summed power (or current); like conky's values for one battery
 local function batteries_total(list)
-    local now_sum, full_sum, rate_sum, states = 0, 0, 0, {}
+    local now_sum, full_sum, rate_sum, states, each = 0, 0, 0, {}, {}
     for _, b in ipairs(list) do
         local d = power_dir() .. '/' .. b .. '/'
         local n = tonumber(read_line(d .. 'energy_now') or read_line(d .. 'charge_now') or '')
@@ -333,6 +333,7 @@ local function batteries_total(list)
             n = tonumber(read_line(d .. 'capacity') or '') or 0
         end
         now_sum, full_sum, rate_sum = now_sum + n, full_sum + f, rate_sum + math.abs(r)
+        each[#each + 1] = f > 0 and math.floor(n / f * 100 + 0.5) or 0
         states[(read_line(d .. 'status') or ''):lower()] = true
     end
     local pct = full_sum > 0 and math.floor(now_sum / full_sum * 100 + 0.5) or 0
@@ -344,7 +345,7 @@ local function batteries_total(list)
     if hours > 0 then
         time = string.format('%dh %dm', math.floor(hours), math.floor(hours % 1 * 60))
     end
-    return pct, status, time
+    return pct, status, time, each
 end
 
 local function detect(now)
@@ -695,18 +696,28 @@ local function draw_battery(cr)
     cairo_fill(cr)
     local bat = hw.bat
     if not bat then return end
-    local pct, status, time
+    local pct, status, time, each
     if bat == 'TEST' then
-        pct, status, time = S.test.battery, S.test.battery_status or 'discharging', '3h 12m'
+        status = S.test.battery_status or 'discharging'
+        pct, time = S.test.battery, status:match('charging') and '3h 12m' or ''
     elseif #bat == 1 then
         pct = num(parse('${battery_percent ' .. bat[1] .. '}'))
         status = trim(parse('${battery_status ' .. bat[1] .. '}'))
         time = trim(parse('${battery_time ' .. bat[1] .. '}'))
     else
-        pct, status, time = batteries_total(bat)
+        pct, status, time, each = batteries_total(bat)
     end
-    ring(cr, cx, cy, 20, 11, 180, 420, pct / 100,
-        level_colour(pct, S.battery_warn, S.battery_crit, true), 0.8)
+    if each and #each > 1 then
+        -- one ring per battery (BAT0 outside), together as wide as the single ring
+        local rs = { {22.5, 6}, {16.5, 4} }
+        for k = 1, math.min(#each, 2) do
+            ring(cr, cx, cy, rs[k][1], rs[k][2], 180, 420, each[k] / 100,
+                level_colour(each[k], S.battery_warn, S.battery_crit, true), k == 1 and 0.8 or 0.6)
+        end
+    else
+        ring(cr, cx, cy, 20, 11, 180, 420, pct / 100,
+            level_colour(pct, S.battery_warn, S.battery_crit, true), 0.8)
+    end
     title(cr, cx + 23, cy + 4, 'BATTERY')
     -- in the centre dot the first letter of the state, as in the original:
     -- F(ull), D(ischarging), C(harging), ... ("charged" is full, not C)
@@ -716,7 +727,11 @@ local function draw_battery(cr)
         text(cr, cx, mid(cr, cy, 11), letter:upper(), 11, 0xffffff, 'c')
     end
     -- at the start of the ring (bottom), like memory and network
-    text(cr, cx + 7, mid(cr, cy + 20), string.format('%d %%  %s', pct, status), 10)
+    local pcts = string.format('%d %%', pct)
+    if each and #each > 1 then
+        pcts = string.format('%d %% / %d %%', each[1], each[2])
+    end
+    text(cr, cx + 7, mid(cr, cy + 20), pcts .. '  ' .. status, 10)
     text(cr, cx + 7, mid(cr, cy + 32), time, 10)
 end
 
