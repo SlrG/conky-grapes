@@ -24,7 +24,7 @@ and battery when relevant.
 * Network: current rate right after Up / Down, the total since boot with ∑ at the right.
 * Visual monitoring for high temperature, low disk space and low battery charge (orange is warning, red is critical)
 * Colours that are easy to adapt to different backgrounds (in `settings.lua`, see the defaults at the top of `grapes.lua`).
-* Possibility to select different colors for the rings, the section titles, and the text.
+* Possibility to select different colors for the rings, the section titles, the text and the ring background, with `configure.py` (names, web colour codes or RGB values).
 
 ![conky-grapes](screenshot.png)
 
@@ -40,7 +40,8 @@ To tune up your desktop of course! It is under [GPLv3 License](gpl-3.0.txt), so 
   - clone this repo to ~/.conky/conky-grapes
   - install the fonts
   - set the top left corner and the size: run `./configure.py`, which asks for them (`-h` shows the options), or edit `pos_x`, `pos_y` and `scale` at the top of `grapes.conkyrc`. The design size is 512 x 590 px at scale 100. `configure.py` stops a conky running with `grapes.conkyrc` before it writes the file and starts it again afterwards; after editing by hand, restart conky yourself (conky 1.22 can crash when it reloads the changed file on its own)
-  - optional: colours and other options in `settings.lua` next to `grapes.lua`, e.g. `return { rings = 0x43d2e5, cpu_style = 'segments' }` (defaults at the top of `grapes.lua`)
+  - optional: colours with `./configure.py --rings blue --title '#8fd3ff' --text 239,239,239 --ring-bg 3b3b3b`: a name (`--list-colours` shows them), a web colour code (`#165cc4`, `#16c`) or RGB values (`22,92,196`). They are written into `settings.lua` next to `grapes.lua`, other lines there are kept, and a running conky is restarted. `./configure.py` without options asks for them too.
+  - other options by hand in `settings.lua`, e.g. `return { rings = 0x43d2e5, cpu_style = 'segments' }` (defaults at the top of `grapes.lua`)
   - for testing the layout on another machine: `test = { threads = 16, groups = {8, 8}, net = 'wifi', battery = 64, temp = 52, fs = {'/', '/home', '/boot', '/data'} }` in `settings.lua` pretends this hardware; another settings file can be given with the environment variable `GRAPES_SETTINGS`
   - start it with `conky -q -d -c ~/.conky/conky-grapes/grapes.conkyrc`
   - enjoy color combinations and spend a fairly big amount of time looking at those magic rings

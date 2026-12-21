@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
-"""Set position and size of conky-grapes.
+"""Set position, size and colours of conky-grapes.
 
-Asks for the top left corner and the scale and writes them into the
-placement block at the top of grapes.conkyrc (pos_x, pos_y, scale). That
-block stays the only place these values live: editing it by hand works
-just as well. A conky running with this file is stopped before the file is
+Position and scale go into the placement block at the top of grapes.conkyrc
+(pos_x, pos_y, scale), colours into settings.lua next to grapes.lua (rings,
+title, text, ring_bg). Both files stay the only place these values live:
+editing them by hand works just as well. Other lines of settings.lua are
+kept. A conky running with grapes.conkyrc is stopped before the files are
 written and started again afterwards, with the same command line and
-environment (conky can crash when it reloads a changed file by itself).
+environment (conky can crash when it reloads a changed file by itself, and
+it does not notice a changed settings.lua at all).
+
+Colours are a name (--list-colours), a web colour code (#165cc4, 165cc4,
+#16c) or RGB values from 0 to 255 (22,92,196 or rgb(22,92,196)).
 
 Without arguments every value is asked for, with the current one as the
-default. With --x, --y and --scale nothing is asked.
+default. With any of the options only the values given are changed; with
+only some of --x, --y and --scale the missing ones are asked for.
 
 This program is free software under the GNU GPL v3 or later, see gpl-3.0.txt.
 """
@@ -26,6 +32,131 @@ from pathlib import Path
 CONKYRC = Path(__file__).resolve().parent / 'grapes.conkyrc'
 KEYS = ('pos_x', 'pos_y', 'scale')
 SCALE_RANGE = (20, 1000)
+
+# settings.lua key, option, description
+COLOUR_KEYS = (('rings', 'rings', 'rings'),
+               ('title', 'title', 'section titles'),
+               ('text', 'text', 'text'),
+               ('ring_bg', 'ring-bg', 'ring background'))
+
+# the names of the former create_config.py
+COLOURS = {
+    'yellow': 'fffd1d', 'lightyellow': 'e7dc64',
+    'orange': 'ff8523', 'lightorange': 'e79064',
+    'red': 'ff1d2b', 'lightred': 'e7646a',
+    'green': '1dff22', 'lightgreen': '64e766', 'mintgreen': '92b662',
+    'pink': 'd70751', 'lightpink': 'e78cb7',
+    'brown': 'b57131', 'lightbrown': 'ceab8a',
+    'blue': '165cc4', 'iceblue': '43d2e5', 'skyblue': '8fd3ff',
+    'violet': 'bb07d7', 'lightviolet': 'a992e6',
+    'white': 'efefef', 'grey': '3b3b3b', 'lightgrey': '8c8c8c', 'black': '000000',
+}
+
+
+def parse_colour(value):
+    """'mintgreen', '#92b662', '92B662', '#9b6', '146,182,98', 'rgb(146, 182, 98)'
+    -> 0x92b662 as int; ValueError otherwise."""
+    v = value.strip().lower()
+    if v in COLOURS:
+        return int(COLOURS[v], 16)
+    m = re.fullmatch(r'(?:#|0x)?([0-9a-f]{6}|[0-9a-f]{3})', v)
+    if m:
+        h = m.group(1)
+        if len(h) == 3:
+            h = ''.join(c * 2 for c in h)
+        return int(h, 16)
+    m = re.fullmatch(r'(?:rgb\s*\()?\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*\)?', v)
+    if m and all(int(c) <= 255 for c in m.groups()):
+        r, g, b = (int(c) for c in m.groups())
+        return r << 16 | g << 8 | b
+    raise ValueError('not a colour: {!r} (a name, #rrggbb or r,g,b)'.format(value))
+
+
+def colour_arg(value):
+    try:
+        return parse_colour(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
+
+
+def colour_name(c):
+    """'#92b662 (mintgreen)' for messages."""
+    h = '{:06x}'.format(c)
+    names = [n for n, v in COLOURS.items() if v == h]
+    return '#' + h + (' ({})'.format(names[0]) if names else '')
+
+
+def lua_dir(conkyrc_text, conkyrc):
+    """Folder of the grapes.lua the conky configuration loads."""
+    m = re.search(r"^\s*lua_load\s*=\s*['\"]([^'\"]+)['\"]", conkyrc_text, re.M)
+    if m:
+        path = Path(os.path.expanduser(m.group(1)))
+        if not path.is_absolute():
+            path = conkyrc.parent / path
+        if path.parent.is_dir():
+            return path.parent
+    return Path(__file__).resolve().parent
+
+
+def _setting_matches(text, key):
+    """Matches of 'key = value' in settings.lua outside of comments."""
+    found = []
+    for m in re.finditer(r'(?<![\w.])({}\s*=\s*)([^,\n}}]*?)(\s*)(?=[,\n}}]|--)'.format(key), text):
+        line_start = text.rfind('\n', 0, m.start()) + 1
+        if '--' not in text[line_start:m.start()]:
+            found.append(m)
+    return found
+
+
+def default_colours(lua_file):
+    """Defaults from the settings table at the top of grapes.lua."""
+    values = {'rings': 0x92b662, 'title': 0x92b662, 'text': 0xefefef, 'ring_bg': 0x3b3b3b}
+    try:
+        text = lua_file.read_text()
+    except OSError:
+        return values
+    for key in values:
+        m = re.search(r'^\s*{}\s*=\s*0x([0-9a-fA-F]{{6}})'.format(key), text, re.M)
+        if m:
+            values[key] = int(m.group(1), 16)
+    return values
+
+
+def read_colours(text, defaults):
+    values = dict(defaults)
+    for key in values:
+        for m in _setting_matches(text, key):
+            try:
+                values[key] = int(m.group(2).strip(), 0)
+            except ValueError:
+                pass
+    return values
+
+
+def write_colours(text, changes):
+    """settings.lua with the given colours; other content is kept."""
+    if not text.strip():
+        text = 'return {\n}\n'
+    missing = []
+    for key, value in changes.items():
+        new = '0x{:06x}'.format(value)
+        found = _setting_matches(text, key)
+        if found:
+            m = found[-1]  # the last one wins in a Lua table
+            text = text[:m.start(2)] + new + text[m.end(2):]
+        else:
+            missing.append('{} = {}'.format(key, new))
+    if missing:
+        m = re.search(r'return\s*\{[ \t]*(\n([ \t]*))?', text)
+        if not m:
+            sys.exit('settings.lua: "return {{" not found, add {} by hand'.format(', '.join(missing)))
+        if m.group(1) is not None:  # one entry per line: same indentation as the next line
+            indent = m.group(2) if m.group(2) else '    '
+            add = ''.join('{}{},\n'.format(indent, e) for e in missing)
+            text = text[:m.end(1) - len(m.group(2))] + add + text[m.end(1) - len(m.group(2)):]
+        else:  # all on one line
+            text = text[:m.end()] + ', '.join(missing) + ', ' + text[m.end():]
+    return text
 
 
 def read_settings(text):
@@ -134,6 +265,17 @@ def start(procs):
                          start_new_session=True)
 
 
+def ask_colour(prompt, default):
+    while True:
+        answer = input('{} [{}]: '.format(prompt, colour_name(default))).strip()
+        if not answer:
+            return default
+        try:
+            return parse_colour(answer)
+        except ValueError as e:
+            print('  ' + str(e))
+
+
 def ask_int(prompt, default, low=None, high=None):
     while True:
         answer = input('{} [{}]: '.format(prompt, default)).strip()
@@ -164,17 +306,46 @@ def main():
     parser.add_argument('-m', '--monitor', type=int,
                         help='number of the monitor x and y refer to (see xrandr --listmonitors); '
                              'without it they are screen coordinates')
+    for key, opt, what in COLOUR_KEYS:
+        parser.add_argument('--' + opt, type=colour_arg, metavar='COLOUR', dest=key,
+                            help='colour of the {}'.format(what))
+    parser.add_argument('--list-colours', '--list-colors', action='store_true',
+                        help='show the colour names and exit')
     parser.add_argument('-f', '--file', type=Path, default=CONKYRC,
                         help='conky configuration to change (default: %(default)s)')
+    parser.add_argument('--settings', type=Path,
+                        help='settings file for the colours (default: settings.lua next to the '
+                             'grapes.lua the conky configuration loads, or the file in '
+                             'GRAPES_SETTINGS of a running conky)')
     parser.add_argument('-n', '--dry-run', action='store_true',
                         help='only show the new values, change nothing')
     parser.add_argument('--no-restart', action='store_true',
                         help='do not stop and restart a running conky')
     args = parser.parse_args()
 
+    if args.list_colours:
+        width = max(len(n) for n in COLOURS)
+        for name, h in COLOURS.items():
+            print('  {:{}}  #{}'.format(name, width, h))
+        return
+
     text = args.file.read_text()
     current, base = read_settings(text)
-    interactive = None in (args.x, args.y, args.scale)
+    colour_args = {key: getattr(args, key) for key, _, _ in COLOUR_KEYS
+                   if getattr(args, key) is not None}
+    position_given = (args.x, args.y, args.scale) != (None, None, None)
+    ask_all = not position_given and not colour_args
+    procs = [] if args.no_restart else running_conkys(args.file)
+
+    # colours: settings.lua next to grapes.lua, unless the running conky reads another one
+    lua = lua_dir(text, args.file)
+    settings_file = args.settings
+    if settings_file is None:
+        env_files = {p[4]['GRAPES_SETTINGS'] for p in procs if p[4].get('GRAPES_SETTINGS')}
+        settings_file = Path(env_files.pop()) if len(env_files) == 1 else lua / 'settings.lua'
+    settings_text = settings_file.read_text() if settings_file.exists() else ''
+    colours = read_colours(settings_text, default_colours(lua / 'grapes.lua'))
+
     mons = monitors()
 
     # monitor the corner refers to; the stored values are screen coordinates
@@ -183,7 +354,7 @@ def main():
         if not 0 <= args.monitor < len(mons):
             sys.exit('monitor {} not found ({} found)'.format(args.monitor, len(mons)))
         mon = mons[args.monitor]
-    elif interactive and len(mons) > 1:
+    elif (ask_all or position_given) and None in (args.x, args.y) and len(mons) > 1:
         print('Monitors:')
         default = 0
         for i, (name, w, h, x, y) in enumerate(mons):
@@ -195,9 +366,10 @@ def main():
         mon = mons[0]
     ox, oy = (mon[3], mon[4]) if mon else (0, 0)
 
-    if interactive:
-        where = 'on {}'.format(mon[0]) if mon else 'on the screen'
-        print('Top left corner of conky-grapes, in pixels {}:'.format(where))
+    if ask_all or position_given:
+        if None in (args.x, args.y):
+            where = 'on {}'.format(mon[0]) if mon else 'on the screen'
+            print('Top left corner of conky-grapes, in pixels {}:'.format(where))
         x = args.x if args.x is not None else ask_int('  x', max(current['pos_x'] - ox, 0), 0)
         y = args.y if args.y is not None else ask_int('  y', max(current['pos_y'] - oy, 0), 0)
         if args.scale is None:
@@ -211,32 +383,50 @@ def main():
         else:
             scale = args.scale
     else:
-        x, y, scale = args.x, args.y, args.scale
+        x, y, scale = current['pos_x'] - ox, current['pos_y'] - oy, current['scale']
+
+    new_colours = dict(colours)
+    new_colours.update(colour_args)
+    if ask_all:
+        print('Colours: a name (--list-colours shows them), #rrggbb or r,g,b:')
+        for key, _, what in COLOUR_KEYS:
+            new_colours[key] = ask_colour('  ' + what, colours[key])
+
     if not SCALE_RANGE[0] <= scale <= SCALE_RANGE[1]:
         sys.exit('scale must be from {} to {}'.format(*SCALE_RANGE))
     if x < 0 or y < 0:
         sys.exit('x and y must not be negative')
 
     new = {'pos_x': ox + x, 'pos_y': oy + y, 'scale': scale}
-    w, h = size(base, scale)
-    print('\nconky-grapes: {} x {} px, top left corner at {},{} (screen coordinates)'
-          .format(w, h, new['pos_x'], new['pos_y']))
-    if mon:
-        name, mw, mh = mon[:3]
-        if x + w > mw or y + h > mh:
-            print('Warning: it does not fit on {} ({}x{}): {} px too wide, {} px too high.'
-                  .format(name, mw, mh, max(x + w - mw, 0), max(y + h - mh, 0)))
+    position_changed = new != current
+    colour_changes = {k: v for k, v in new_colours.items() if v != colours[k]}
 
-    if new == current:
+    if ask_all or position_given:
+        w, h = size(base, scale)
+        print('\nconky-grapes: {} x {} px, top left corner at {},{} (screen coordinates)'
+              .format(w, h, new['pos_x'], new['pos_y']))
+        if mon:
+            name, mw, mh = mon[:3]
+            if x + w > mw or y + h > mh:
+                print('Warning: it does not fit on {} ({}x{}): {} px too wide, {} px too high.'
+                      .format(name, mw, mh, max(x + w - mw, 0), max(y + h - mh, 0)))
+    if colour_args or ask_all:
+        print('Colours: ' + ', '.join('{} {}'.format(what, colour_name(new_colours[key]))
+                                      for key, _, what in COLOUR_KEYS))
+
+    if not position_changed and not colour_changes:
         print('No change.')
         return
     if args.dry_run:
-        print('Dry run, {} not changed.'.format(args.file))
+        print('Dry run, nothing changed.')
         return
-    procs = [] if args.no_restart else running_conkys(args.file)
     stop(procs)
-    args.file.write_text(write_settings(text, new))
-    print('Written to {}.'.format(args.file))
+    if position_changed:
+        args.file.write_text(write_settings(text, new))
+        print('Written to {}.'.format(args.file))
+    if colour_changes:
+        settings_file.write_text(write_colours(settings_text, colour_changes))
+        print('Written to {}.'.format(settings_file))
     if procs:
         start(procs)
         print('Conky restarted.')
@@ -244,7 +434,6 @@ def main():
         print('Restart conky to apply it.')
     else:
         print('No conky is running with this file. Start it with:\n  conky -c {}'.format(args.file))
-
 
 if __name__ == '__main__':
     try:
