@@ -994,6 +994,39 @@ local function short_ipv6(cr, a, w)
     return fit(cr, a, w)
 end
 
+-- The way out from the hops of tracepath or traceroute (or a test value:
+-- 'dslite', 'cgnat' or a number): 'DS-Lite' or 'CGNAT' if the public IPv4
+-- address is shared by the provider, else nil and the number of NAT levels
+-- (private hops before the first public one); nil, nil if unknown
+local function nat_kind(out)
+    if out == 'dslite' then return 'DS-Lite' end
+    if out == 'cgnat' then return 'CGNAT' end
+    if type(out) == 'number' then return nil, out end
+    if not out or out == '' then return nil, nil end
+    local hops, seen = {}, {}
+    for line in out:gmatch('[^\n]+') do
+        local n, a, b, c, d = line:match('^%s*(%d+)%??:?%s+(%d+)%.(%d+)%.(%d+)%.(%d+)')
+        n = tonumber(n)
+        if n and not seen[n] then
+            seen[n] = true
+            hops[#hops + 1] = { n, tonumber(a), tonumber(b), tonumber(c), tonumber(d) }
+        end
+    end
+    table.sort(hops, function(x, y) return x[1] < y[1] end)
+    local levels = 0
+    for _, h in ipairs(hops) do
+        local a, b, c = h[2], h[3], h[4]
+        if a == 192 and b == 0 and c == 0 then return 'DS-Lite' end
+        if a == 100 and b >= 64 and b <= 127 then return 'CGNAT' end
+        if a == 10 or (a == 172 and b >= 16 and b <= 31) or (a == 192 and b == 168) then
+            levels = levels + 1
+        else
+            return nil, levels   -- the first public hop
+        end
+    end
+    return nil, nil
+end
+
 local function draw_network(cr, now)
     -- interface below the title, then the addresses, then Up and Down at the
     -- start of their rings
@@ -1087,7 +1120,26 @@ local function draw_network(cr, now)
         local ip = iface and (tv and tv.public or background('ip',
             "wget -q -T 10 -t 2 -O - http://checkip.dyndns.org | sed -e 's/[^0-9.]//g'",
             3600, now, iface .. ' ' .. ip_local))
-        ip_row(y_ip[2], 'Public IPv4', (ip and ip ~= '') and ip or '–')
+        -- the way out: DS-Lite or carrier NAT instead of an address that
+        -- cannot be reached from outside, a small number for NAT levels
+        local kind, levels
+        if tv and tv.nat then
+            kind, levels = nat_kind(tv.nat)
+        elseif iface then
+            kind, levels = nat_kind(background('nat',
+                'timeout 25 tracepath -n -m 6 1.1.1.1 2>/dev/null'
+                .. ' || timeout 25 traceroute -n -m 6 -q 1 -w 2 1.1.1.1 2>/dev/null',
+                3600, now, iface .. ' ' .. ip_local))
+        end
+        if kind then
+            ip_row(y_ip[2], 'Public IPv4', kind)
+        else
+            local v = (ip and ip ~= '') and ip or '–'
+            ip_row(y_ip[2], 'Public IPv4', v)
+            if levels and levels >= 2 and v ~= '–' then
+                text(cr, xv + width(cr, v) + 1, y_ip[2] - 3, tostring(levels), 7)
+            end
+        end
     end
     local ip6 = iface and (tv and tv.addr6 or ipv6_global(iface)) or nil
     -- IPv6: on one line if it fits, else split after the network part (the
