@@ -173,8 +173,8 @@ local function text_tabular(cr, x, y, s, size, colour, align, font)
 end
 
 -- Width of a string in the text font
-local function width(cr, s, size)
-    cairo_select_font_face(cr, S.font_text, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL)
+local function width(cr, s, size, font)
+    cairo_select_font_face(cr, font or S.font_text, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL)
     cairo_set_font_size(cr, size or 10)
     if not ext then ext = cairo_text_extents_t:create() end
     cairo_text_extents(cr, s, ext)
@@ -189,8 +189,24 @@ local function text_dot(cr, x, y, s, size)
     if frac ~= '' then text(cr, x, y, frac, size or 10, S.text) end
 end
 
+-- Section title; the space of Michroma is narrow, so words are set 1.5
+-- spaces apart (IO TOP, AC POWER)
 local function title(cr, x, y, s, align)
-    text(cr, x, y, s, 12.5, S.title, align, S.font_title)
+    local size, font = 12.5, S.font_title
+    local words = {}
+    for w in s:gmatch('%S+') do words[#words + 1] = w end
+    if #words < 2 then
+        text(cr, x, y, s, size, S.title, align, font)
+        return
+    end
+    local gap = 1.5 * width(cr, ' ', size, font)
+    local total = gap * (#words - 1)
+    for _, w in ipairs(words) do total = total + width(cr, w, size, font) end
+    if align == 'r' then x = x - total elseif align == 'c' then x = x - total / 2 end
+    for _, w in ipairs(words) do
+        text(cr, x, y, w, size, S.title, 'l', font)
+        x = x + width(cr, w, size, font) + gap
+    end
 end
 
 -- Title right of the end of a ring (end angle a1, degrees, 0 = top,
@@ -725,7 +741,23 @@ local function draw_battery(cr)
     cairo_set_source_rgba(cr, rgba(S.ring_bg, 0.6 * S.ring_bg_alpha))
     cairo_fill(cr)
     local bat = hw.bat
-    if not bat then return end
+    if not bat then
+        -- mains only: a lightning bolt in the dot, AC POWER as the title and
+        -- the uptime right below it
+        local k = 0.9
+        local bolt = { {1.5, -8}, {-4.5, 1}, {-0.5, 1}, {-1.5, 8}, {4.5, -1}, {0.5, -1} }
+        cairo_new_path(cr)
+        for i, pnt in ipairs(bolt) do
+            local f = i == 1 and cairo_move_to or cairo_line_to
+            f(cr, cx + pnt[1] * k, cy + pnt[2] * k)
+        end
+        cairo_close_path(cr)
+        cairo_set_source_rgba(cr, rgba(0xffffff, 1))
+        cairo_fill(cr)
+        title(cr, cx + 23, cy + 4, 'AC POWER')
+        text(cr, cx + 23, mid(cr, cy + 16), 'up ' .. trim(parse('${uptime_short}')), 10)
+        return
+    end
     local pct, status, time, each
     if bat == 'TEST' then
         status = S.test.battery_status or 'discharging'
