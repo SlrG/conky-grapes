@@ -522,7 +522,7 @@ local function draw_memory(cr)
     ring(cr, cx, cy, 62, 15, 180, 420, num(parse('${memperc}')) / 100, S.rings, 0.8)
     ring(cr, cx, cy, 47, 12, 180, 420, num(parse('${swapperc}')) / 100, S.rings, 0.6)
     title_at_end(cr, cx, cy, 62, 15, 420, 'MEMORY')
-    local x2 = cx + 136   -- own text area: names, SWAP / RAM values
+    local x2 = cx + 140   -- own text area: names, SWAP / RAM values
     for k = 1, 3 do
         row_dot(cr, cx - 14, x2, cy - 17 + k * 11, parse('${top_mem name ' .. k .. '}'),
             trim(parse('${top_mem mem ' .. k .. '}')) .. '%', 44)
@@ -567,15 +567,19 @@ local function draw_network(cr, now)
     local yt = mid(cr, cy - 8)
     local y_ip = { mid(cr, cy + 5), mid(cr, cy + 16) }
     -- the same rows in every case, only the content changes
-    local ip_local, txt_up, txt_down = '–', '–', '–'
+    local ip_local = '–'
+    local rate = { up = '–', down = '–' }
+    local total = { up = '', down = '' }
     if not iface then
         row(cr, xt, x2, yt, 'offline', '')
     else
         local kind = hw.wifi and ('WiFi  ' .. trim(parse('${wireless_essid ' .. iface .. '}'))) or 'Ethernet'
         row(cr, xt, x2, yt, kind, iface, 40)
         ip_local = trim(parse('${addr ' .. iface .. '}'))
-        txt_up = trim(parse('${upspeed ' .. iface .. '}')) .. '  ' .. trim(parse('${totalup ' .. iface .. '}'))
-        txt_down = trim(parse('${downspeed ' .. iface .. '}')) .. '  ' .. trim(parse('${totaldown ' .. iface .. '}'))
+        for _, d in ipairs({'up', 'down'}) do
+            rate[d] = trim(parse('${' .. d .. 'speed ' .. iface .. '}'))
+            total[d] = trim(parse('${total' .. d .. ' ' .. iface .. '}'))
+        end
     end
     row(cr, x1, x2, y_ip[1], 'Local IP', ip_local, 100)
     if S.public_ip then
@@ -583,8 +587,20 @@ local function draw_network(cr, now)
             "wget -q -T 10 -O - http://checkip.dyndns.org | sed -e 's/[^0-9.]//g'", 3600, now)
         row(cr, x1, x2, y_ip[2], 'Public IP', (ip and ip ~= '') and ip or '–', 100)
     end
-    row(cr, x1, x2, mid(cr, cy + r_up), 'Up', txt_up, 110)
-    row(cr, x1, x2, mid(cr, cy + r_down), 'Down', txt_down, 110)
+    -- Up and Down: the current rate right after the label (decimal points
+    -- in one column), the total since boot at the right edge with a sum sign
+    local xdot = x1 + width(cr, 'Down') + 8 + width(cr, '000')
+    for _, d in ipairs({{'up', 'Up', r_up}, {'down', 'Down', r_down}}) do
+        local y = mid(cr, cy + d[3])
+        text(cr, x1, y, d[2], 10)
+        text_dot(cr, xdot, y, rate[d[1]])
+        if total[d[1]] ~= '' then
+            -- the sum sign a little larger, centred on the line, before the total
+            text(cr, x2, y, total[d[1]], 10, S.text, 'r')
+            local xs = x2 - width(cr, total[d[1]]) - 4
+            text(cr, xs, mid(cr, cy + d[3], 12), '∑', 12, S.text, 'r')
+        end
+    end
 end
 
 local function draw_io(cr)
@@ -683,13 +699,20 @@ local function draw_clock(cr)
     -- date and time as the system language writes them (LC_TIME, conky's
     -- %x and %X with seconds), right-aligned just left of the ring starts
     -- (top); the top of the date level with the top of the outer ring
-    local xr = cx - 9
+    local xr = cx - 17
     local top = cy - (31 + 6) * k
     local y_date = top + mid(cr, 0, 13, S.font_title)   -- centre of the date
     text(cr, xr, mid(cr, y_date, 13, S.font_title), trim(parse('${time %a %x}')),
         13, S.title, 'r', S.font_title)
-    text_tabular(cr, xr, mid(cr, y_date + 22, 22, S.font_title), trim(parse('${time %X}')),
+    -- a 12-hour clock: AM/PM smaller, right-aligned in a line below the time,
+    -- so the time line is not wider than with 24 hours
+    local hms = trim(parse('${time %X}'))
+    local digits, ampm = hms:match('^([%d:.]+)%s+(%a[%a.]*)$')
+    text_tabular(cr, xr, mid(cr, y_date + 22, 22, S.font_title), digits or hms,
         22, S.text, 'r', S.font_title)
+    if ampm then
+        text(cr, xr, mid(cr, y_date + 39, 11, S.font_title), ampm, 11, S.text, 'r', S.font_title)
+    end
 end
 
 local function draw_system(cr, now)

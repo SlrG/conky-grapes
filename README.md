@@ -20,14 +20,15 @@ This repository aims at providing you everything you need to be able to **very q
 and battery when relevant.
 * Any number of CPU threads: up to 6 one ring per thread like the original, above that one segment per thread (P and E cores of Intel hybrid CPUs in two groups).
 * One ring per filesystem, up to 4: `/`, `/home`, `/boot`, other partitions, `/boot/efi` if a place is left.
-* Date and time in the format of the system language (`LC_TIME`), e.g. `Mo 21.12.2026` / `20:44:21` in German, `Mon 12/21/2026` / `09:02:15 PM` in US English.
+* Date and time in the format of the system language (`LC_TIME`), e.g. `Mo 21.12.2026` / `20:44:21` in German, `Mon 12/21/2026` / `09:02:15` with `PM` below in US English. The digits of the time have a fixed width, so the line does not move with the seconds.
+* Network: current rate right after Up / Down, the total since boot with ∑ at the right.
 * Visual monitoring for high temperature, low disk space and low battery charge (orange is warning, red is critical)
 * Colours that are easy to adapt to different backgrounds (in `settings.lua`, see the defaults at the top of `grapes.lua`).
 * Possibility to select different colors for the rings, the section titles, and the text.
 
 ![conky-grapes](screenshot.png)
 
-_The screenshot uses test values (16 threads, battery, temperature): see `test` below._
+_The screenshot recreates the colours and the background of the original `sample1.jpeg` (`rings = 0x165cc4, title = 0x8fd3ff, text = 0xefefef`) and uses test values (4 threads, 75 °C, battery, three filesystems): see `test` below._
 
 ## Why use it
 To tune up your desktop of course! It is under [GPLv3 License](gpl-3.0.txt), so feel free to use, study, improve and share as you please.
