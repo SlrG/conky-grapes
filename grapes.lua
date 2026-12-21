@@ -2,7 +2,9 @@
 conky-grapes, fixed layout
 
 Everything (rings and text) is drawn here with cairo at fixed positions on a
-canvas of BASE_W x BASE_H, scaled as a whole by settings.scale. Nothing moves
+canvas of BASE_W x BASE_H, scaled as a whole. The scale (in percent) and the
+position are set at the top of grapes.conkyrc; settings.scale is only used
+when conky_main gets no scale argument. Nothing moves
 when a value, the network or the number of disks changes.
 
 Hardware is detected at runtime: CPU threads (and Intel P/E core groups),
@@ -537,8 +539,11 @@ end
 
 ----------------------------------------------------------------- main ----
 
-function conky_main()
+function conky_main(scale_pct)
     if conky_window == nil then return end
+    -- 'conky_main 130' in grapes.conkyrc: scale in percent
+    local pct = tonumber(scale_pct)
+    if pct and pct > 0 then S.scale = pct / 100 end
     local updates = tonumber(parse('${updates}')) or 0
     local now = os.time()
     detect(now)
