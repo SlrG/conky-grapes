@@ -466,11 +466,17 @@ local runtime = os.getenv('XDG_RUNTIME_DIR') or '/tmp'
 local slow = {}
 
 -- Runs cmd in the background every `every` seconds, its output is read later
-local function background(name, cmd, every, now)
+local function background(name, cmd, every, now, key)
     local s = slow[name]
     if not s then
         s = { next = 0, file = runtime .. '/conky-grapes-' .. name }
         slow[name] = s
+    end
+    -- when key changes (another network), the old answer is dropped and
+    -- the command runs again at once
+    if key ~= s.key then
+        if s.key ~= nil then os.remove(s.file) end
+        s.key, s.next = key, 0
     end
     if now >= s.next then
         s.next = now + every
@@ -1076,8 +1082,11 @@ local function draw_network(cr, now)
     end
     ip_row(y_ip[1], 'Local IPv4', ip_local)
     if S.public_ip then
+        -- asked again at once on another interface or local address; a
+        -- failed query leaves an empty answer ('–'), never an old address
         local ip = iface and (tv and tv.public or background('ip',
-            "wget -q -T 10 -O - http://checkip.dyndns.org | sed -e 's/[^0-9.]//g'", 3600, now))
+            "wget -q -T 10 -t 2 -O - http://checkip.dyndns.org | sed -e 's/[^0-9.]//g'",
+            3600, now, iface .. ' ' .. ip_local))
         ip_row(y_ip[2], 'Public IPv4', (ip and ip ~= '') and ip or '–')
     end
     local ip6 = iface and (tv and tv.addr6 or ipv6_global(iface)) or nil
