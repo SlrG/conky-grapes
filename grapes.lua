@@ -568,8 +568,8 @@ local function draw_network(cr, now)
     local x1, x2 = cx + 7, cx + 161   -- own text area: Public IP + 110 px values
     -- below the title the interface, then the WiFi network name on a line
     -- of its own; Up and Down at their rings; the addresses below them
-    local yt = mid(cr, cy - 8)
-    local y_essid = mid(cr, cy + 5)
+    local yt = mid(cr, cy + 1)
+    local y_essid = mid(cr, cy + 13)
     local y_ip = { mid(cr, cy + 59), mid(cr, cy + 70) }
     -- the same rows in every case, only the content changes
     local ip_local = '–'
