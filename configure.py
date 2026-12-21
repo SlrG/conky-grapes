@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
 """Set position, size and colours of conky-grapes.
 
+Position and size are asked as they appear on the monitor: x and y in its
+real pixels and the scale relative to the desktop scaling, so 100 is as
+large as the rest of the desktop. With fractional scaling (Cinnamon or
+GNOME at 125 %, for example) the X screen is larger than the monitor and
+Xft.dpi is raised; the values are converted for conky, which works in the
+pixels of the X screen (--raw turns this off).
+
 Position and scale go into the placement block at the top of grapes.conkyrc
 (pos_x, pos_y, scale), colours into settings.lua next to grapes.lua (rings,
 title, text, ring_bg). Both files stay the only place these values live:
@@ -245,6 +252,27 @@ def monitors():
     return found
 
 
+def modes():
+    """Current mode of each connected output as {name: (width, height)}, {} without xrandr."""
+    try:
+        out = subprocess.run(['xrandr'], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    found, output = {}, None
+    for line in out.splitlines():
+        m = re.match(r'(\S+) connected', line)
+        if m:
+            output = m.group(1)
+            continue
+        if not line.startswith(' '):
+            output = None
+            continue
+        m = re.match(r'\s+(\d+)x(\d+)\S*\s.*\*', line)
+        if output and m and output not in found:
+            found[output] = (int(m.group(1)), int(m.group(2)))
+    return found
+
+
 def xft_dpi():
     try:
         out = subprocess.run(['xrdb', '-query'], capture_output=True, text=True, timeout=5).stdout
@@ -344,10 +372,13 @@ def size(base, scale):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('-x', '--x', type=int, help='left edge in pixels')
+    parser.add_argument('-x', '--x', type=int, help='left edge in pixels of the monitor')
     parser.add_argument('-y', '--y', type=int, help='top edge in pixels')
     parser.add_argument('-s', '--scale', type=int,
-                        help='size in percent, 100 = design size')
+                        help='size in percent, 100 = as large as the rest of the desktop')
+    parser.add_argument('--raw', action='store_true',
+                        help='x, y and scale as conky gets them: pixels of the X screen, scale '
+                             '100 = design size, no conversion for the desktop scaling')
     parser.add_argument('-m', '--monitor', type=int,
                         help='number of the monitor x and y refer to (see xrandr --listmonitors); '
                              'without it they are screen coordinates')
@@ -422,24 +453,51 @@ def main():
         mon = mons[0]
     ox, oy = (mon[3], mon[4]) if mon else (0, 0)
 
+    # desktop scaling: X screen pixels per monitor pixel (fractional scaling
+    # draws a larger X screen and shrinks it) and Xft.dpi / 96
+    fx = fy = ui = 1.0
+    mode = None
+    dpi = xft_dpi()
+    if not args.raw:
+        mode = modes().get(mon[0]) if mon else None
+        if mode and mode[0] and mode[1]:
+            fx, fy = mon[1] / mode[0], mon[2] / mode[1]
+        if dpi:
+            ui = dpi / 96
+    if mon:
+        mon_w, mon_h = (mode if mode else mon[1:3])
+    else:
+        mon_w = mon_h = None
+
     if ask_all or position_given:
+        if not args.raw and (abs(fx - 1) > 0.01 or abs(ui - 1) > 0.01):
+            note = 'Desktop scaling: '
+            if abs(fx - 1) > 0.01:
+                note += 'the X screen is drawn at {}x{} for the {}x{} pixels of {}, '.format(
+                    mon[1], mon[2], mode[0], mode[1], mon[0])
+            note += ('Xft.dpi is {:g} ({:g} times 96). Values below are monitor pixels and '
+                     'percent of the desktop size; conky gets them converted (--raw: as they are).'
+                     ).format(dpi, ui)
+            print(note)
         if None in (args.x, args.y):
             where = 'on {}'.format(mon[0]) if mon else 'on the screen'
             print('Top left corner of conky-grapes, in pixels {}:'.format(where))
-        x = args.x if args.x is not None else ask_int('  x', max(current['pos_x'] - ox, 0), 0)
-        y = args.y if args.y is not None else ask_int('  y', max(current['pos_y'] - oy, 0), 0)
+        x = args.x if args.x is not None else \
+            ask_int('  x', max(round((current['pos_x'] - ox) / fx), 0), 0)
+        y = args.y if args.y is not None else \
+            ask_int('  y', max(round((current['pos_y'] - oy) / fy), 0), 0)
         if args.scale is None:
             w100, h100 = base
-            print('Scale in percent: 100 = {} x {} px.'.format(w100, h100), end='')
-            dpi = xft_dpi()
-            if dpi and dpi != 96:
-                print(' Xft.dpi is {:g}, {:g} times the usual 96.'.format(dpi, dpi / 96), end='')
-            print()
-            scale = ask_int('  scale', current['scale'], *SCALE_RANGE)
+            print('Scale in percent: 100 = {} x {} px{}.'.format(
+                round(w100 * ui / fx), round(h100 * ui / fy),
+                ' on the monitor, as large as the rest of the desktop' if not args.raw else ''))
+            scale = ask_int('  scale', max(round(current['scale'] / ui), 1))
         else:
             scale = args.scale
+        stored = {'pos_x': ox + round(x * fx), 'pos_y': oy + round(y * fy),
+                  'scale': round(scale * ui)}
     else:
-        x, y, scale = current['pos_x'] - ox, current['pos_y'] - oy, current['scale']
+        stored = dict(current)
 
     new_colours = dict(colours)
     new_colours.update(colour_args)
@@ -474,12 +532,13 @@ def main():
                 except argparse.ArgumentTypeError as e:
                     print('  ' + str(e))
 
-    if not SCALE_RANGE[0] <= scale <= SCALE_RANGE[1]:
-        sys.exit('scale must be from {} to {}'.format(*SCALE_RANGE))
-    if x < 0 or y < 0:
+    if not SCALE_RANGE[0] <= stored['scale'] <= SCALE_RANGE[1]:
+        sys.exit('scale must be from {} to {} for conky (Xft.dpi factor {:g})'.format(
+            round(SCALE_RANGE[0] / ui), round(SCALE_RANGE[1] / ui), ui))
+    if stored['pos_x'] < ox or stored['pos_y'] < oy:
         sys.exit('x and y must not be negative')
 
-    new = {'pos_x': ox + x, 'pos_y': oy + y, 'scale': scale}
+    new = stored
     position_changed = new != current
     # a theme writes all its values, so settings.lua shows the whole theme
     colour_changes = {k: v for k, v in new_colours.items() if v != colours[k] or k in theme_values}
@@ -488,14 +547,19 @@ def main():
         colour_changes = {}
 
     if ask_all or position_given:
-        w, h = size(base, scale)
-        print('\nconky-grapes: {} x {} px, top left corner at {},{} (screen coordinates)'
-              .format(w, h, new['pos_x'], new['pos_y']))
+        w, h = size(base, new['scale'])
+        print('\nconky-grapes: {} x {} px, top left corner at {},{} for conky (X screen pixels, '
+              'scale {})'.format(w, h, new['pos_x'], new['pos_y'], new['scale']))
         if mon:
-            name, mw, mh = mon[:3]
-            if x + w > mw or y + h > mh:
-                print('Warning: it does not fit on {} ({}x{}): {} px too wide, {} px too high.'
-                      .format(name, mw, mh, max(x + w - mw, 0), max(y + h - mh, 0)))
+            # in monitor pixels
+            mx, my = (new['pos_x'] - ox) / fx, (new['pos_y'] - oy) / fy
+            mw_, mh_ = w / fx, h / fy
+            if abs(fx - 1) > 0.01:
+                print('On {}: {:.0f} x {:.0f} px at {:.0f},{:.0f}.'.format(mon[0], mw_, mh_, mx, my))
+            over_x, over_y = mx + mw_ - mon_w, my + mh_ - mon_h
+            if over_x > 0.5 or over_y > 0.5:
+                print('Warning: it does not fit on {} ({}x{}): {:.0f} px too wide, {:.0f} px too high.'
+                      .format(mon[0], mon_w, mon_h, max(over_x, 0), max(over_y, 0)))
     if colour_args or ask_all:
         print('Colours: ' + describe(new_colours))
 
