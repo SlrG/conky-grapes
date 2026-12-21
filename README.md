@@ -26,7 +26,7 @@ and battery when relevant.
 * Colours that are easy to adapt to different backgrounds (in `settings.lua`, see the defaults at the top of `grapes.lua`).
 * Possibility to select different colors for the rings, the section titles, the text and the ring background, with `configure.py` (names, web colour codes or RGB values).
 
-Four themes are included, each made for one kind of background (`./configure.py --theme NAME`):
+Four themes are included, each made for one kind of background (`./configure.py --theme NAME`). Without a theme or colours of your own, conky-grapes uses `purple`, the colours of the original README.
 
 | `blue`: dark blue, the colours of `sample1.jpeg` | `dark`: dark or almost black |
 |---|---|

@@ -29,9 +29,11 @@ BASE_W, BASE_H = 512, 590
 -- Defaults, overridden by settings.lua next to this file (written by hand)
 settings = {
     scale = 1.3,
-    rings = 0x92B662,     -- ring colour
-    title = 0x92B662,     -- section titles
-    text = 0xefefef,      -- text
+    -- colours of the original README picture (theme purple, for a light
+    -- background); other themes: ./configure.py --theme NAME
+    rings = 0xd70751,     -- ring colour
+    title = 0xd70751,     -- section titles
+    text = 0x323232,      -- text
     ring_bg = 0x3b3b3b,
     ring_bg_alpha = 1,    -- factor for the ring background transparency
     warn = 0xff7200,

@@ -151,7 +151,7 @@ def _setting_matches(text, key):
 
 def default_colours(lua_file):
     """Defaults from the settings table at the top of grapes.lua."""
-    values = {'rings': 0x92b662, 'title': 0x92b662, 'text': 0xefefef, 'ring_bg': 0x3b3b3b,
+    values = {'rings': 0xd70751, 'title': 0xd70751, 'text': 0x323232, 'ring_bg': 0x3b3b3b,
               ALPHA: 1.0}
     try:
         text = lua_file.read_text()
