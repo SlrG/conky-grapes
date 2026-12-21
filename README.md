@@ -5,6 +5,7 @@
 You can authenticate on [my gitlab server](https://gitlab.nomagic.uk/popi/conky-grapes) using your Github or Gitlab account to submit issues or merge requests.
 
 ### Updates
+- 2026-12-21 (evening): layout reworked next to the original: labels centred on their rings, IO TOP back next to the CPU, values aligned on the decimal point, one ring per filesystem (up to 4), clock with rings and scales, date and time in the format of the system language, battery state letter in the centre dot. `configure.py` restarts a running conky itself.
 - 2026-12-21: fixed layout drawn entirely by `grapes.lua`, hardware is detected at runtime. `create_config.py` and its templates are gone: position and size are set at the top of `grapes.conkyrc`, or with `configure.py`; colours and other options go into `settings.lua`.
 - 2026-12-15: works with current conky (1.19+): loads `cairo_xlib`, finds the CPU temperature sensor by name instead of a fixed hwmon number, no more crash without WiFi, ring scale from Xft.dpi (`--scale` to override), battery status without `acpi`, OS name from `/etc/os-release`, update check once per hour.
 - 2018-07-22: changed option `--arch` to `--old` with reverse meaning, so that by default we create config for freetype >= 2.8.
@@ -15,15 +16,18 @@ It's not perfect, but it can point out which process is creating a bottleneck.
 
 ## What is it
 This repository aims at providing you everything you need to be able to **very quickly** build a fantastic grape-shaped lua/ conky adapted to your machine including:
-* Metrics on temperature, cpu (maximum fixed to 8 cpu to display), disks (maximum 3 filesystem), memory (ram and swap), networking (we select the interface used as default gateway),
+* Metrics on temperature, cpu, the 3 processes using most cpu, memory and IO, disk read and write, filesystems, memory (ram and swap), networking (we select the interface used as default gateway, WiFi or ethernet, checked again every 10 seconds), a clock,
 and battery when relevant.
+* Any number of CPU threads: up to 6 one ring per thread like the original, above that one segment per thread (P and E cores of Intel hybrid CPUs in two groups).
+* One ring per filesystem, up to 4: `/`, `/home`, `/boot`, other partitions, `/boot/efi` if a place is left.
+* Date and time in the format of the system language (`LC_TIME`), e.g. `Mo 21.12.2026` / `20:44:21` in German, `Mon 12/21/2026` / `09:02:15 PM` in US English.
 * Visual monitoring for high temperature, low disk space and low battery charge (orange is warning, red is critical)
 * Colours that are easy to adapt to different backgrounds (in `settings.lua`, see the defaults at the top of `grapes.lua`).
 * Possibility to select different colors for the rings, the section titles, and the text.
 
-_note: the limits on cpu and filesystems are for display reason._
+![conky-grapes](screenshot.png)
 
-![](https://pic.nomagic.uk/W9MjLPJF)
+_The screenshot uses test values (16 threads, battery, temperature): see `test` below._
 
 ## Why use it
 To tune up your desktop of course! It is under [GPLv3 License](gpl-3.0.txt), so feel free to use, study, improve and share as you please.
@@ -34,8 +38,9 @@ To tune up your desktop of course! It is under [GPLv3 License](gpl-3.0.txt), so 
   - install conky-full
   - clone this repo to ~/.conky/conky-grapes
   - install the fonts
-  - set the top left corner and the size: run `./configure.py`, which asks for them (`-h` shows the options), or edit `pos_x`, `pos_y` and `scale` at the top of `grapes.conkyrc`
+  - set the top left corner and the size: run `./configure.py`, which asks for them (`-h` shows the options), or edit `pos_x`, `pos_y` and `scale` at the top of `grapes.conkyrc`. The design size is 512 x 590 px at scale 100. `configure.py` stops a conky running with `grapes.conkyrc` before it writes the file and starts it again afterwards; after editing by hand, restart conky yourself (conky 1.22 can crash when it reloads the changed file on its own)
   - optional: colours and other options in `settings.lua` next to `grapes.lua`, e.g. `return { rings = 0x43d2e5, cpu_style = 'segments' }` (defaults at the top of `grapes.lua`)
+  - for testing the layout on another machine: `test = { threads = 16, groups = {8, 8}, net = 'wifi', battery = 64, temp = 52, fs = {'/', '/home', '/boot', '/data'} }` in `settings.lua` pretends this hardware; another settings file can be given with the environment variable `GRAPES_SETTINGS`
   - start it with `conky -q -d -c ~/.conky/conky-grapes/grapes.conkyrc`
   - enjoy color combinations and spend a fairly big amount of time looking at those magic rings
 

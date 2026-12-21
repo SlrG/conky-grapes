@@ -4,7 +4,9 @@
 Asks for the top left corner and the scale and writes them into the
 placement block at the top of grapes.conkyrc (pos_x, pos_y, scale). That
 block stays the only place these values live: editing it by hand works
-just as well. A running conky reloads the file when it changes.
+just as well. A conky running with this file is stopped before the file is
+written and started again afterwards, with the same command line and
+environment (conky can crash when it reloads a changed file by itself).
 
 Without arguments every value is asked for, with the current one as the
 default. With --x, --y and --scale nothing is asked.
@@ -13,9 +15,12 @@ This program is free software under the GNU GPL v3 or later, see gpl-3.0.txt.
 """
 
 import argparse
+import os
 import re
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 CONKYRC = Path(__file__).resolve().parent / 'grapes.conkyrc'
@@ -73,6 +78,62 @@ def xft_dpi():
     return float(m.group(1)) if m else None
 
 
+def running_conkys(conkyrc):
+    """Conky processes using conkyrc: list of (pid, exe, argv, cwd, env)."""
+    want = conkyrc.resolve()
+    found = []
+    for d in Path('/proc').iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            if (d / 'comm').read_text().strip() != 'conky':
+                continue
+            argv = [a.decode() for a in (d / 'cmdline').read_bytes().split(b'\0') if a]
+            cwd = os.readlink(str(d / 'cwd'))
+            exe = os.readlink(str(d / 'exe'))
+            env = dict(e.decode().split('=', 1) for e in (d / 'environ').read_bytes().split(b'\0')
+                       if b'=' in e)
+        except OSError:
+            continue  # gone meanwhile or not ours
+        config = None
+        for i, a in enumerate(argv):
+            if a in ('-c', '--config') and i + 1 < len(argv):
+                config = argv[i + 1]
+            elif a.startswith('--config='):
+                config = a.split('=', 1)[1]
+            elif a.startswith('-c') and len(a) > 2:
+                config = a[2:]
+        if config is None:
+            continue
+        path = Path(os.path.expanduser(config))
+        if not path.is_absolute():
+            path = Path(cwd) / path
+        if path.resolve() == want:
+            found.append((int(d.name), exe, argv, cwd, env))
+    return found
+
+
+def stop(procs):
+    for pid, *_ in procs:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    deadline = time.time() + 5
+    for pid, *_ in procs:
+        while Path('/proc/{}'.format(pid)).exists() and time.time() < deadline:
+            time.sleep(0.1)
+        if Path('/proc/{}'.format(pid)).exists():
+            os.kill(pid, signal.SIGKILL)
+
+
+def start(procs):
+    for _, exe, argv, cwd, env in procs:
+        subprocess.Popen(argv, executable=exe, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+
+
 def ask_int(prompt, default, low=None, high=None):
     while True:
         answer = input('{} [{}]: '.format(prompt, default)).strip()
@@ -107,6 +168,8 @@ def main():
                         help='conky configuration to change (default: %(default)s)')
     parser.add_argument('-n', '--dry-run', action='store_true',
                         help='only show the new values, change nothing')
+    parser.add_argument('--no-restart', action='store_true',
+                        help='do not stop and restart a running conky')
     args = parser.parse_args()
 
     text = args.file.read_text()
@@ -170,8 +233,17 @@ def main():
     if args.dry_run:
         print('Dry run, {} not changed.'.format(args.file))
         return
+    procs = [] if args.no_restart else running_conkys(args.file)
+    stop(procs)
     args.file.write_text(write_settings(text, new))
-    print('Written to {}. A running conky picks it up by itself.'.format(args.file))
+    print('Written to {}.'.format(args.file))
+    if procs:
+        start(procs)
+        print('Conky restarted.')
+    elif args.no_restart:
+        print('Restart conky to apply it.')
+    else:
+        print('No conky is running with this file. Start it with:\n  conky -c {}'.format(args.file))
 
 
 if __name__ == '__main__':

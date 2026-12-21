@@ -21,7 +21,10 @@ pcall(require, 'cairo_xlib')
 
 local dir = debug.getinfo(1, 'S').source:match('^@(.*/)') or './'
 
-BASE_W, BASE_H = 500, 580
+-- Canvas of the design. PAD_L: margin on the left, so that a long time
+-- (12-hour clock with seconds and AM/PM) still fits left of the clock rings.
+PAD_L = 12
+BASE_W, BASE_H = 512, 590
 
 -- Defaults, overridden by settings.lua next to this file (written by hand)
 settings = {
@@ -674,13 +677,13 @@ local function draw_system(cr, now)
         hw.os_name = os_name or 'Linux'
         os_name = hw.os_name
     end
-    text(cr, BASE_W / 2, 556, os_name .. '  ' .. trim(parse('${machine}')), 14, S.title, 'c', S.font_title)
+    text(cr, BASE_W / 2 - PAD_L, 556, os_name .. '  ' .. trim(parse('${machine}')), 14, S.title, 'c', S.font_title)
     if S.updates then
         local n = background('updates',
             "apt-get dist-upgrade -s --quiet=2 2>/dev/null | grep -c '^Inst'", 3600, now)
         n = tonumber(n)
         if n and n > 0 then
-            text(cr, BASE_W / 2, 573, n .. ' updates pending', 10, S.text, 'c')
+            text(cr, BASE_W / 2 - PAD_L, 573, n .. ' updates pending', 10, S.text, 'c')
         end
     end
 end
@@ -699,6 +702,7 @@ function conky_main(scale_pct)
         conky_window.visual, conky_window.width, conky_window.height)
     local cr = cairo_create(cs)
     cairo_scale(cr, S.scale, S.scale)
+    cairo_translate(cr, PAD_L, 0)
     -- cpu values are not valid during the first updates
     if updates > 3 then
         draw_cpu(cr)
