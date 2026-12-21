@@ -240,6 +240,25 @@ local function fit(cr, s, w)
     return s
 end
 
+-- A path that is too wide keeps its first and last level and loses the
+-- middle ones (/home/devel/projekte/conky-grapes -> /home/…/conky-grapes),
+-- then only the last level stays (…/conky-grapes), only then it is cut
+local function short_path(cr, s, w)
+    if width(cr, s) <= w then return s end
+    local parts = {}
+    for p in s:gmatch('[^/]+') do parts[#parts + 1] = p end
+    if #parts >= 3 then
+        local lead = s:sub(1, 1) == '/' and '/' or ''
+        local t = lead .. parts[1] .. '/…/' .. parts[#parts]
+        if width(cr, t) <= w then return t end
+    end
+    if #parts >= 2 then
+        local t = '…/' .. parts[#parts]
+        if width(cr, t) <= w then return t end
+    end
+    return fit(cr, s, w)
+end
+
 -- Split s into at most two lines of width w: break after the last space,
 -- '-' or '_' that fits, else inside the word; the second line is cut if needed
 local function wrap2(cr, s, w)
@@ -642,11 +661,11 @@ local function draw_filesystems(cr)
         value_w = math.max(value_w, width(cr, value))
     end
     -- names right-aligned before the value column, long ones reach left
-    -- as far as the CPU process names
+    -- into the margin of the widget, long paths lose their middle levels
     local x2 = cx - 9
     local xn = x2 - value_w - 8
     for _, rw in ipairs(rows) do
-        text(cr, xn, rw.y, fit(cr, rw.name, xn - 12), 10, S.text, 'r')
+        text(cr, xn, rw.y, short_path(cr, rw.name, xn - (2 - PAD_L)), 10, S.text, 'r')
         text(cr, x2, rw.y, rw.value, 10, S.text, 'r')
     end
     title(cr, cx - 147, cy + 7, 'FILESYSTEM')
