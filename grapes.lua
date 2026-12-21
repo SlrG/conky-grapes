@@ -51,6 +51,8 @@ settings = {
     net_max_kib = nil,
     net_min_kib = 128,    -- 1 Mbit/s
     net_half_life = 900,
+    net_ip_left = -24,    -- left edge of the address labels, from the ring centre
+    net_peak_half_life = 20,  -- the peak mark
     public_ip = true,     -- asks checkip.dyndns.org once per hour
     updates = true,       -- apt simulation once per hour
     temp_sensors = {'coretemp', 'k10temp', 'zenpower', 'cpu_thermal', 'thinkpad', 'acpitz'},
@@ -219,9 +221,9 @@ end
 
 -- Title right of the end of a ring (end angle a1, degrees, 0 = top,
 -- clockwise), vertically centred on the end of the ring
-local function title_at_end(cr, cx, cy, r, th, a1, s)
+local function title_at_end(cr, cx, cy, r, th, a1, s, gap)
     local a = math.rad(a1)
-    local x = cx + (r + th / 2) * math.sin(a) + 4
+    local x = cx + (r + th / 2) * math.sin(a) + (gap or 4)
     title(cr, x, mid(cr, cy - r * math.cos(a), 12.5, S.font_title), s)
 end
 
@@ -499,7 +501,7 @@ local L = {
     fs = { x = 190, y = 288 },
     net = { x = 286, y = 375 },
     io = { x = 330, y = 110 },
-    bat = { x = 268, y = 492 },
+    bat = { x = 268, y = 500 },
     clock = { x = 205, y = 442 },
 }
 
@@ -558,9 +560,43 @@ function draw_cpu_segments(cr, cx, cy, loads)
 
 end
 
+-- CPU load in percent with decimals, from /proc/stat between two calls
+-- (conky gives whole numbers only): [0] all threads, [1] the first thread
+-- (conky's cpu1, the kernel's cpu0) and so on; empty on the first call
+local cpu_prev, cpu_pct = {}, {}
+local function cpu_busy()
+    local f = io.open('/proc/stat')
+    if not f then return cpu_pct end
+    for line in f:lines() do
+        local id, rest = line:match('^cpu(%d*)%s+(.*)$')
+        if not id then break end
+        local k = id == '' and 0 or tonumber(id) + 1
+        local v = {}
+        for x in rest:gmatch('%d+') do v[#v + 1] = tonumber(x) end
+        -- user nice system idle iowait irq softirq steal (guest is in user)
+        local idle = (v[4] or 0) + (v[5] or 0)
+        local all = 0
+        for j = 1, math.min(#v, 8) do all = all + v[j] end
+        -- conky may draw more than once per update: keep the last value
+        -- until at least a quarter second has passed
+        local p = cpu_prev[k]
+        local per = k == 0 and math.max(1, hw.threads or 1) or 1
+        if not p then
+            cpu_prev[k] = { all = all, idle = idle }
+        elseif all - p.all >= 25 * per then
+            cpu_pct[k] = 100 * (1 - (idle - p.idle) / (all - p.all))
+            p.all, p.idle = all, idle
+        end
+    end
+    f:close()
+    return cpu_pct
+end
+
 local function draw_cpu(cr)
     local cx, cy = L.cpu.x, L.cpu.y
     local total = num(parse('${cpu cpu0}'))
+    local pct = cpu_busy()
+    local cpu_precise = pct[0]
     local temp = cpu_temp()
     local n = hw.threads
     local load1 = num(parse('${loadavg 1}'))
@@ -576,7 +612,7 @@ local function draw_cpu(cr)
         if S.test and S.test.threads then
             loads[k] = ((k * 37 + os.time() * 7) % 100)
         else
-            loads[k] = num(parse('${cpu cpu' .. k .. '}'))
+            loads[k] = pct[k] or num(parse('${cpu cpu' .. k .. '}'))
         end
     end
     if rings_style then
@@ -599,19 +635,28 @@ local function draw_cpu(cr)
     text(cr, x2, y, temp and (temp .. ' °C') or '– °C', 10, S.text, 'r')
     if rings_style then
         -- like the original: one line per ring
+        -- values with two decimals, the decimal signs in one column
         local count = math.min(n, S.rings_max)
+        local xdot = x2 - width(cr, ',00 %')
         for k = 1, count do
             y = mid(cr, cy - cpu_ring_radius(k, count), 10)
             text(cr, x2 - 48, y, 'CPU ' .. k, 10, S.text, 'r')
-            text(cr, x2, y, string.format('%d%%', loads[k]), 10, S.text, 'r')
+            text_dot(cr, xdot, y, string.format('%.2f %%', loads[k]))
         end
     else
         local groups = hw.groups
         text(cr, x2, mid(cr, cy - 80, 10), #groups == 2
             and string.format('%d threads  %dP+%dE', n, groups[1], groups[2])
             or string.format('%d threads', n), 10, S.text, 'r')
-        text(cr, x2, mid(cr, cy - 60, 10), string.format('CPU  %d%%', total), 10, S.text, 'r')
-        text(cr, x2, mid(cr, cy - 48, 10), string.format('load  %.2f', load1), 10, S.text, 'r')
+        -- both values with two decimals, the decimal signs in one column,
+        -- the labels right-aligned before room for three digits
+        local xdot = x2 - width(cr, ',00 %')
+        local xl = xdot - width(cr, '000') - width(cr, '  ')
+        local yc, yl = mid(cr, cy - 60, 10), mid(cr, cy - 48, 10)
+        text(cr, xl, yc, 'CPU', 10, S.text, 'r')
+        text_dot(cr, xdot, yc, string.format('%.2f %%', cpu_precise or total))
+        text(cr, xl, yl, 'load', 10, S.text, 'r')
+        text_dot(cr, xdot, yl, string.format('%.2f', load1))
     end
     -- top processes: names on the left as before, values centred on the
     -- ring centre in both directions (middle line at cy, value centred at cx)
@@ -621,9 +666,77 @@ local function draw_cpu(cr)
         -- decimal points in one column, placed so that a value like 0.00
         -- is centred on cx; the '%' hangs to the right
         local xdot = cx - width(cr, '0.00') / 2 + width(cr, '0')
-        text_dot(cr, xdot, y, trim(parse('${top cpu ' .. k .. '}')) .. '%')
+        text_dot(cr, xdot, y, trim(parse('${top cpu ' .. k .. '}')) .. ' %')
     end
     title(cr, 42, cy + 37, 'CPU')
+end
+
+-- Bytes as 1,24GiB (always two decimals, the decimal sign of the language)
+local function human_bytes(b)
+    -- from KiB up (0,00 KiB, not 0,00 B), so all units are three letters
+    local units = {'KiB', 'MiB', 'GiB', 'TiB', 'PiB'}
+    local i = 1
+    -- the next unit from 1000 on, so there are never more than three digits
+    b = b / 1024
+    while b >= 999.995 and i < #units do b, i = b / 1024, i + 1 end
+    return string.format('%.2f %s', b, units[i])
+end
+
+-- Bytes sent (up) or received (down) on iface since boot
+local function read_total(iface, d)
+    local f = io.open('/sys/class/net/' .. iface .. '/statistics/' .. (d == 'up' and 'tx' or 'rx') .. '_bytes')
+    if not f then return nil end
+    local n = tonumber(f:read('*l'))
+    f:close()
+    return n
+end
+
+-- A total with two decimals: bytes as a number, or a string like '18.7GiB'
+local function two_decimals(v)
+    if type(v) == 'number' then return human_bytes(v) end
+    if not v then return '–' end
+    local n, unit = tostring(v):match('^%s*([%d.,]+)%s*(%a*)')
+    local f = { B = 0, KiB = 1, MiB = 2, GiB = 3, TiB = 4, PiB = 5 }
+    if not n or not f[unit] then return v end
+    return human_bytes(num(n) * 1024 ^ f[unit])
+end
+
+-- Amounts like 84,30 GiB, right-aligned at x2 and separated by ' / ': the
+-- decimal signs of each column in one line from row to row, the units in a
+-- column of their own (GiB below MiB); every amount takes at least digits
+-- (default 3) places before the decimal sign; returns the left edge
+local function amounts(cr, x2, y, list, digits)
+    local uw, fw, gap = 0, width(cr, ',00'), width(cr, ' ')
+    for _, u in ipairs({'KiB', 'MiB', 'GiB', 'TiB'}) do uw = math.max(uw, width(cr, u)) end
+    local reserve = width(cr, string.rep('0', digits or 3))
+    local x = x2
+    for i = #list, 1, -1 do
+        local n, u = tostring(list[i]):match('^([%d.,]+)%s*(%a*)$')
+        if n then
+            local xu = x - uw
+            local xd = xu - gap - fw
+            text(cr, xu, y, u, 10)
+            text_dot(cr, xd, y, n)
+            x = xd - math.max(reserve, width(cr, n:match('^%d*')))
+        else
+            text(cr, x, y, list[i], 10, S.text, 'r')
+            x = x - width(cr, list[i])
+        end
+        if i > 1 then
+            text(cr, x, y, ' / ', 10, S.text, 'r')
+            x = x - width(cr, ' / ')
+        end
+    end
+    return x
+end
+
+-- Places before the decimal sign of the widest amount in a list of lists
+local function int_digits(rows)
+    local d = 1
+    for _, r in ipairs(rows) do
+        for _, v in ipairs(r) do d = math.max(d, #(tostring(v):match('^(%d*)') or '')) end
+    end
+    return d
 end
 
 local function draw_memory(cr)
@@ -634,20 +747,63 @@ local function draw_memory(cr)
     ring(cr, cx, cy, 62, 15, 180, 420, ram / 100, level_colour(ram, S.ram_warn, S.ram_crit), 0.8)
     ring(cr, cx, cy, 47, 12, 180, 420, swap / 100, level_colour(swap, S.swap_warn, S.swap_crit), 0.6)
     title_at_end(cr, cx, cy, 62, 15, 420, 'MEMORY')
-    local x2 = cx + 140   -- own text area: names, SWAP / RAM values
+    local x2 = cx + 155   -- own text area: names, SWAP / RAM values up to 000,00 MiB / 000,00 GiB
     for k = 1, 3 do
         row_dot(cr, cx - 14, x2, cy - 17 + k * 11, parse('${top_mem name ' .. k .. '}'),
-            trim(parse('${top_mem mem ' .. k .. '}')) .. '%', 44)
+            trim(parse('${top_mem mem ' .. k .. '}')) .. ' %', 44)
     end
-    row(cr, cx + 10, x2, mid(cr, cy + 47), 'SWAP', trim(parse('${swap}')) .. ' / ' .. trim(parse('${swapmax}')), 90)
-    row(cr, cx + 10, x2, mid(cr, cy + 62), 'RAM', trim(parse('${mem}')) .. ' / ' .. trim(parse('${memmax}')), 90)
+    -- always two decimals, from /proc/meminfo (used = total - available, as conky)
+    local mi = {}
+    local f = io.open('/proc/meminfo')
+    if f then
+        for k, v in f:read('*a'):gmatch('(%w+):%s+(%d+)') do mi[k] = tonumber(v) * 1024 end
+        f:close()
+    end
+    local function pair(used, total, a, b)
+        if used and total then return { human_bytes(used), human_bytes(total) } end
+        return { two_decimals(trim(parse('${' .. a .. '}'))), two_decimals(trim(parse('${' .. b .. '}'))) }
+    end
+    local swap_v = pair(mi.SwapTotal and mi.SwapFree and mi.SwapTotal - mi.SwapFree, mi.SwapTotal, 'swap', 'swapmax')
+    local ram_v = pair(mi.MemTotal and mi.MemAvailable and mi.MemTotal - mi.MemAvailable, mi.MemTotal, 'mem', 'memmax')
+    local dg = int_digits({ swap_v, ram_v })
+    text(cr, cx + 10, mid(cr, cy + 47), 'SWAP', 10)
+    amounts(cr, x2, mid(cr, cy + 47), swap_v, dg)
+    text(cr, cx + 10, mid(cr, cy + 62), 'RAM', 10)
+    amounts(cr, x2, mid(cr, cy + 62), ram_v, dg)
+end
+
+-- Used and total bytes of the shown mounts, from df every 10 s in the
+-- background (only these mounts, so a hanging network mount elsewhere
+-- does not matter); nil until the first answer
+local function df_values(now)
+    -- one df per mount, one line each in the order of hw.fs (df leaves out
+    -- a second path on the same filesystem when asked for several at once)
+    local cmds = {}
+    for _, fs in ipairs(hw.fs) do
+        local q = "'" .. fs.mnt:gsub("'", "'\\''") .. "'"
+        cmds[#cmds + 1] = 'df -B1 --output=used,size -- ' .. q .. " | tail -n 1 | grep . || echo '- -'"
+    end
+    -- the file name depends on the mounts, so instances with other mounts
+    -- do not share it
+    local cmd, h = table.concat(cmds, '; '), 0
+    for i = 1, #cmd do h = (h * 31 + cmd:byte(i)) % 1000003 end
+    local out = background('df-' .. h, cmd, 10, now)
+    if not out then return nil end
+    local v, k = {}, 0
+    for line in out:gmatch('[^\n]+') do
+        k = k + 1
+        local used, size = line:match('^%s*(%d+)%s+(%d+)')
+        if hw.fs[k] and used then v[hw.fs[k].mnt] = { tonumber(used), tonumber(size) } end
+    end
+    return v
 end
 
 local function draw_filesystems(cr)
     -- one ring per partition from outside in, one text line (11 px) per ring,
     -- each line at the top end of its ring
     local cx, cy = L.fs.x, L.fs.y
-    local rows, value_w = {}, width(cr, '000GiB / 000GiB')
+    local rows = {}
+    local df = df_values(os.time()) or {}
     for k, fs in ipairs(hw.fs) do
         local r = 55 - (k - 0.5) * 11
         local used = num(parse('${fs_used_perc ' .. fs.mnt .. '}'))
@@ -656,17 +812,24 @@ local function draw_filesystems(cr)
         -- removable and extra drives by their name: /media/<user>/Data -> Data
         local name = fs.mnt:match('^/run/media/[^/]+/(.+)$') or fs.mnt:match('^/media/[^/]+/(.+)$')
             or fs.mnt:match('^/mnt/(.+)$') or fs.mnt
-        local value = trim(parse('${fs_used ' .. fs.mnt .. '}')) .. ' / ' .. trim(parse('${fs_size ' .. fs.mnt .. '}'))
+        -- always two decimals: exact bytes from df, conky's rounded values until then
+        local d = df[fs.mnt]
+        local value = d and { human_bytes(d[1]), human_bytes(d[2]) }
+            or { two_decimals(trim(parse('${fs_used ' .. fs.mnt .. '}'))),
+                 two_decimals(trim(parse('${fs_size ' .. fs.mnt .. '}'))) }
         rows[k] = { y = mid(cr, cy - r), name = name, value = value }
-        value_w = math.max(value_w, width(cr, value))
     end
     -- names right-aligned before the value column, long ones reach left
     -- into the margin of the widget, long paths lose their middle levels
     local x2 = cx - 9
-    local xn = x2 - value_w - 6   -- the gap of the other rows
+    local xl = x2
+    local vals = {}
+    for k, rw in ipairs(rows) do vals[k] = rw.value end
+    local dg = int_digits(vals)
+    for _, rw in ipairs(rows) do xl = math.min(xl, amounts(cr, x2, rw.y, rw.value, dg)) end
+    local xn = xl - 6   -- the gap of the other rows
     for _, rw in ipairs(rows) do
         text(cr, xn, rw.y, short_path(cr, rw.name, xn - (2 - PAD_L)), 10, S.text, 'r')
-        text(cr, x2, rw.y, rw.value, 10, S.text, 'r')
     end
     title(cr, cx - 147, cy + 7, 'FILESYSTEM')
 end
@@ -677,7 +840,10 @@ end
 local peaks = {}
 local function net_scale(dir, rate, iface, now)
     if S.net_max_kib then return S.net_max_kib end
-    if S.test and S.test.net_values then return S.test.net_values.max or 12500 end
+    if S.test and S.test.net_values then
+        local tv = S.test.net_values
+        if tv['max_' .. dir] or tv.max then return tv['max_' .. dir] or tv.max end
+    end
     local p = peaks[dir]
     if not p or p.iface ~= iface then
         p = { iface = iface, value = 0, time = now }
@@ -687,6 +853,122 @@ local function net_scale(dir, rate, iface, now)
     p.value = math.max(rate, p.value * 0.5 ^ (dt / S.net_half_life))
     p.time = now
     return math.max(p.value, S.net_min_kib)
+end
+
+-- Short peak of a direction (half-life 20 s), for the peak mark
+local short = {}
+local function net_peak(dir, rate, now)
+    if S.test and S.test.net_values and S.test.net_values['peak_' .. dir] then
+        return S.test.net_values['peak_' .. dir]
+    end
+    local p = short[dir] or { value = 0, time = now }
+    p.value = math.max(rate, p.value * 0.5 ^ (math.max(0, now - p.time) / S.net_peak_half_life))
+    p.time = now
+    short[dir] = p
+    return p.value
+end
+
+-- KiB/s as a short number: 980K, 11.2M (decimal sign of the language)
+local function short_rate(kib)
+    -- at most four characters: 548K, 5.3M, 13M, 113M, 1.2G
+    if kib >= 999.5 * 1024 then return string.format('%.1fG', kib / 1024 / 1024) end
+    if kib >= 9.95 * 1024 then return string.format('%.0fM', kib / 1024) end
+    if kib >= 999.5 then return string.format('%.1fM', kib / 1024) end
+    return string.format('%.0fK', kib)
+end
+
+-- Radial line across a ring at fraction f of its arc
+local function ring_tick(cr, cx, cy, r, th, a0, a1, f, colour, alpha, lw)
+    local a = math.rad(a0 + f * (a1 - a0))
+    local sx, sy = math.sin(a), -math.cos(a)
+    cairo_set_line_width(cr, lw or 1.5)
+    cairo_new_path(cr)
+    cairo_move_to(cr, cx + (r - th / 2) * sx, cy + (r - th / 2) * sy)
+    cairo_line_to(cr, cx + (r + th / 2) * sx, cy + (r + th / 2) * sy)
+    cairo_set_source_rgba(cr, rgba(colour, alpha or 1))
+    cairo_stroke(cr)
+end
+
+-- Text along a ring (centre line radius r), right after the angle a
+-- (degrees, 0 = top, clockwise), past the end of the arc a0..a1 if need
+-- be; upright to read also on the lower half of the ring
+local function arc_text(cr, cx, cy, r, a, a0, a1, s, size, colour)
+    cairo_select_font_face(cr, S.font_text, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL)
+    cairo_set_font_size(cr, size)
+    if not ext then ext = cairo_text_extents_t:create() end
+    local chars, widths, total = {}, {}, 0
+    for ch in s:gmatch('[%z\1-\127\194-\244][\128-\191]*') do
+        cairo_text_extents(cr, ch, ext)
+        chars[#chars + 1], widths[#widths + 1] = ch, ext.x_advance
+        total = total + ext.x_advance
+    end
+    local gap, span = math.deg(3 / r), math.deg(total / r)
+    local from = a + gap   -- always after the mark, past the end if need be
+    local m = (from + span / 2) % 360
+    local flip = m > 90 and m < 270
+    -- flipped: read left to right against the clock, baseline outside
+    local rb = flip and r + size * 0.35 or r - size * 0.35
+    local ang = flip and from + span or from
+    cairo_set_source_rgba(cr, rgba(colour, 1))
+    for i, ch in ipairs(chars) do
+        local da = math.deg(widths[i] / rb)
+        local c = flip and ang - da / 2 or ang + da / 2
+        local rad = math.rad(c)
+        cairo_save(cr)
+        cairo_translate(cr, cx + rb * math.sin(rad), cy - rb * math.cos(rad))
+        cairo_rotate(cr, rad + (flip and math.pi or 0))
+        cairo_move_to(cr, -widths[i] / 2, 0)
+        cairo_show_text(cr, ch)
+        cairo_restore(cr)
+        ang = flip and ang - da or ang + da
+    end
+end
+
+-- First global IPv6 address of iface (not link-local, not fc00::/7), written
+-- short (2003:e8:5705::1); nil if there is none
+local function ipv6_global(iface)
+    local f = io.open('/proc/net/if_inet6')
+    if not f then return nil end
+    local found
+    for line in f:lines() do
+        local hex, scope, name = line:match('^(%x+)%s+%x+%s+%x+%s+(%x+)%s+%x+%s+(%S+)')
+        if name == iface and scope == '00' and not hex:match('^f[cd]') then
+            found = hex
+            break
+        end
+    end
+    f:close()
+    if not found then return nil end
+    local g = {}
+    for k = 0, 7 do g[#g + 1] = string.format('%x', tonumber(found:sub(k * 4 + 1, k * 4 + 4), 16)) end
+    -- the longest run of zero groups becomes '::'
+    local best, len, i = nil, 1, 1
+    while i <= 8 do
+        if g[i] == '0' then
+            local j = i
+            while j < 8 and g[j + 1] == '0' do j = j + 1 end
+            if j - i + 1 > len then best, len = i, j - i + 1 end
+            i = j + 1
+        else
+            i = i + 1
+        end
+    end
+    if not best then return table.concat(g, ':') end
+    return table.concat(g, ':', 1, best - 1) .. '::' .. table.concat(g, ':', best + len)
+end
+
+-- An IPv6 address fitted into width w: groups from the middle left out
+-- (2003:e8:5705:…:fe19:8537)
+local function short_ipv6(cr, a, w)
+    if width(cr, a) <= w then return a end
+    local g = {}
+    for x in a:gmatch('[^:]+') do g[#g + 1] = x end
+    for keep = #g - 1, 2, -1 do
+        local head = math.ceil(keep / 2)
+        local t = table.concat(g, ':', 1, head) .. ':…:' .. table.concat(g, ':', #g - (keep - head) + 1)
+        if width(cr, t) <= w then return t end
+    end
+    return fit(cr, a, w)
 end
 
 local function draw_network(cr, now)
@@ -708,12 +990,25 @@ local function draw_network(cr, now)
     local max_down, max_up = net_scale('down', down, iface, now), net_scale('up', up, iface, now)
     ring(cr, cx, cy, r_down, w_down, 180, 420, down / max_down, S.rings, 0.8)
     ring(cr, cx, cy, r_up, w_up, 180, 420, up / max_up, S.rings, 0.6)
-    title_at_end(cr, cx, cy, r_down, w_down, 420, 'NETWORK')
-    local x1, x2 = cx + 7, cx + 161   -- own text area: Public IP + 110 px values
+    -- one pixel further out: the peak mark sits at the end of the ring
+    title_at_end(cr, cx, cy, r_down, w_down, 420, 'NETWORK', 5)
+    -- a white mark at the peak of the last seconds on each ring, its value
+    -- along the ring right after it (past the end of the ring if need be)
+    if iface then
+        for _, d in ipairs({{down, max_down, r_down, w_down, 'down', 8}, {up, max_up, r_up, w_up, 'up', 7}}) do
+            local pk = net_peak(d[5], d[1], now)
+            local f = math.min(1, pk / d[2])
+            ring_tick(cr, cx, cy, d[3], d[4], 180, 420, f, 0xffffff, 0.9, 2)
+            if pk >= 1 then
+                arc_text(cr, cx, cy, d[3], 180 + f * 240, 180, 420, short_rate(pk), d[6], 0xffffff)
+            end
+        end
+    end
+    local x1, x2 = cx + 7, cx + 163   -- own text area: Public IP + 112 px values
     -- below the title the interface, then the WiFi network name on a line
     -- of its own; Up and Down at their rings; the addresses below them
     local yt, y_essid = mid(cr, cy + 1), { mid(cr, cy + 13) }
-    local y_ip = { mid(cr, cy + 59), mid(cr, cy + 70) }
+    local y_ip = { mid(cr, cy + 59), mid(cr, cy + 70), mid(cr, cy + 81), mid(cr, cy + 92) }
     -- the same rows in every case, only the content changes
     local ip_local = '–'
     local rate = { up = '–', down = '–' }
@@ -729,19 +1024,57 @@ local function draw_network(cr, now)
                 yt, y_essid = mid(cr, cy - 6), { mid(cr, cy + 5), mid(cr, cy + 16) }
             end
         end
-        row(cr, x1, x2, yt, hw.vpn and 'VPN' or hw.wifi and 'WiFi' or 'Ethernet', iface, width(cr, iface))
-        for k, l in ipairs(lines) do text(cr, x1, y_essid[k], l, 10) end
+        -- the kind right before the interface name, so the left part stays
+        -- free for the peak value past the end of a ring; never left of the
+        -- title (close to it: on its edge), and if both do not fit there the
+        -- line moves down a row (Ethernet has no network name line)
+        local kind = hw.vpn and 'VPN' or hw.wifi and 'WiFi' or 'Ethernet'
+        local xt = cx + (r_down + w_down / 2) * math.sin(math.rad(60)) + 5   -- left edge of NETWORK
+        local xk = x2 - width(cr, iface) - 5 - width(cr, kind)
+        if xk < xt and #lines == 0 then
+            yt, xk = y_essid[1], math.max(x1, xk)
+        elseif xk < xt + 6 then
+            xk = xt
+        end
+        text(cr, x2, yt, fit(cr, iface, x2 - xk - width(cr, kind) - 5), 10, S.text, 'r')
+        text(cr, xk, yt, kind, 10)
+        -- the network name right-aligned below, clear of the peak values too
+        for k, l in ipairs(lines) do text(cr, x2, y_essid[k], l, 10, S.text, 'r') end
         ip_local = tv and tv.addr or trim(parse('${addr ' .. iface .. '}'))
         for _, d in ipairs({'up', 'down'}) do
-            rate[d] = tv and tv[d] or trim(parse('${' .. d .. 'speed ' .. iface .. '}'))
-            total[d] = tv and tv['total_' .. d] or trim(parse('${total' .. d .. ' ' .. iface .. '}'))
+            -- always two decimals (0,00KiB), from the rate in KiB/s
+            local k = d == 'up' and up or down
+            rate[d] = human_bytes(k * 1024)
+            total[d] = two_decimals(tv and tv['total_' .. d] or read_total(iface, d))
         end
     end
-    row(cr, x1, x2, y_ip[1], 'Local IP', ip_local, 100)
+    -- labels on the left, in below the rings towards the clock (at
+    -- net_ip_left from the ring centre), the addresses left-aligned in a
+    -- column after them
+    local xl = cx + S.net_ip_left
+    local xv = xl + width(cr, 'Public IPv4') + 2.5 * width(cr, ' ')
+    local function ip_row(y, label, value)
+        if label then text(cr, xl, y, label, 10) end
+        text(cr, xv, y, value, 10)
+    end
+    ip_row(y_ip[1], 'Local IPv4', ip_local)
     if S.public_ip then
-        local ip = iface and background('ip',
-            "wget -q -T 10 -O - http://checkip.dyndns.org | sed -e 's/[^0-9.]//g'", 3600, now)
-        row(cr, x1, x2, y_ip[2], 'Public IP', (ip and ip ~= '') and ip or '–', 100)
+        local ip = iface and (tv and tv.public or background('ip',
+            "wget -q -T 10 -O - http://checkip.dyndns.org | sed -e 's/[^0-9.]//g'", 3600, now))
+        ip_row(y_ip[2], 'Public IPv4', (ip and ip ~= '') and ip or '–')
+    end
+    local ip6 = iface and (tv and tv.addr6 or ipv6_global(iface)) or nil
+    -- IPv6: on one line if it fits, else split after the network part (the
+    -- first four groups) onto two lines, nothing left out
+    local room = x2 - xv
+    if ip6 and width(cr, ip6) > room then
+        local pos = 0
+        for _ = 1, 4 do pos = ip6:find(':', pos + 1, true) or pos end
+        local head, tail = ip6:sub(1, pos), ip6:sub(pos + 1)
+        ip_row(y_ip[3], 'IPv6', head)
+        ip_row(y_ip[4], nil, short_ipv6(cr, tail, room))
+    else
+        ip_row(y_ip[3], 'IPv6', ip6 and short_ipv6(cr, ip6, room) or '–')
     end
     -- Up and Down: the current rate right after the label (decimal points
     -- in one column), the total since boot at the right edge with a sum sign
@@ -752,8 +1085,8 @@ local function draw_network(cr, now)
         text_dot(cr, xdot, y, rate[d[1]])
         if total[d[1]] ~= '' then
             -- the sum sign a little larger, centred on the line, before the total
-            text(cr, x2, y, total[d[1]], 10, S.text, 'r')
-            local xs = x2 - width(cr, total[d[1]]) - 4
+            -- the sum sign one space before the number
+            local xs = amounts(cr, x2, y, { total[d[1]] }, 1) - width(cr, ' ')
             text(cr, xs, mid(cr, cy + d[3], 12), '∑', 12, S.text, 'r')
         end
     end
@@ -765,25 +1098,25 @@ local function draw_io(cr)
     local cx, cy = L.io.x, L.io.y
     local radii, widths = {55, 42, 30}, {12, 11, 10}
     local x2 = cx + 150   -- own text area: 16-char name and 100.00% / 1023.0MiB
-    -- one decimal point column for the whole block, wide enough for '.0MiB'
-    local xdot = x2 - width(cr, '.0MiB')
+    -- one decimal point column for the whole block, wide enough for ',00 MiB'
+    local xdot = x2 - width(cr, ',00 MiB')
     for k = 1, 3 do
         local r = radii[k]
         local pct = trim(parse('${top_io io_perc ' .. k .. '}'))
         ring(cr, cx, cy, r, widths[k], 180, 420, num(pct) / 100, S.rings, 0.8 - (k - 1) * 0.2)
-        row_dot(cr, cx + 8, x2, mid(cr, cy + r), parse('${top_io name ' .. k .. '}'), pct .. '%', 44, xdot)
+        row_dot(cr, cx + 8, x2, mid(cr, cy + r), parse('${top_io name ' .. k .. '}'), pct .. ' %', 44, xdot)
     end
     title_at_end(cr, cx, cy, radii[1], widths[1], 420, 'IO TOP')
     -- disk rates: always one decimal, the point in the column of the
     -- percentages and the unit in a column of its own, so nothing jumps
-    local xunit = xdot + width(cr, '.0') + 3
+    local xunit = xdot + width(cr, ',00') + width(cr, ' ')
     for i, d in ipairs({{'disk writes', 'write', -4}, {'disk reads', 'read', 8}}) do
         local y = mid(cr, cy + d[3])
         local v = trim(parse('${diskio_' .. d[2] .. '}'))
-        local n, unit = v:match('^([%d.,]+)%s*(%a*)$')
+        local n, unit = two_decimals(v):match('^([%d.,]+)%s*(%a*)$')
         text(cr, cx - 6, y, d[1], 10)
         -- one decimal; inside conky string.format uses the separator of the language too
-        text_dot(cr, xdot, y, string.format('%.1f', num(n or '0')))
+        text_dot(cr, xdot, y, string.format('%.2f', num(n or '0')))
         text(cr, xunit, y, unit or '', 10)
     end
 end
