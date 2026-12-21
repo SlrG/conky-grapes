@@ -446,25 +446,27 @@ def main():
         names = themes()
         if names:
             while True:
-                answer = input('Theme ({}, Enter = none) []: '.format(', '.join(names))).strip()
+                answer = input('Theme ({}, Enter = choose single colours) []: '.format(', '.join(names))).strip()
                 if not answer or answer in names:
                     break
                 print('  please enter one of: ' + ', '.join(names))
             if answer:
                 theme_values = load_theme(answer)
                 new_colours.update(theme_values)
-        print('Colours: a name (--list-colours shows them), #rrggbb or r,g,b:')
-        for key, _, what in COLOUR_KEYS:
-            new_colours[key] = ask_colour('  ' + what, new_colours[key])
-        while True:
-            answer = input('  ring background opacity, 0 to 1 [{:g}]: '.format(new_colours[ALPHA])).strip()
-            if not answer:
-                break
-            try:
-                new_colours[ALPHA] = alpha_arg(answer)
-                break
-            except argparse.ArgumentTypeError as e:
-                print('  ' + str(e))
+        if not theme_values:  # a theme sets all colours, single ones only without it
+            print('Colours: a name (--list-colours shows them), #rrggbb or r,g,b:')
+            for key, _, what in COLOUR_KEYS:
+                new_colours[key] = ask_colour('  ' + what, new_colours[key])
+            while True:
+                answer = input('  ring background opacity, 0 to 1 [{:g}]: '
+                               .format(new_colours[ALPHA])).strip()
+                if not answer:
+                    break
+                try:
+                    new_colours[ALPHA] = alpha_arg(answer)
+                    break
+                except argparse.ArgumentTypeError as e:
+                    print('  ' + str(e))
 
     if not SCALE_RANGE[0] <= scale <= SCALE_RANGE[1]:
         sys.exit('scale must be from {} to {}'.format(*SCALE_RANGE))
