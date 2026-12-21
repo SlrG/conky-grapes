@@ -45,7 +45,12 @@ settings = {
     -- thread, 'auto' = rings up to rings_max threads, segments above.
     cpu_style = 'auto',
     rings_max = 6,
-    net_max_kib = 12500,  -- 100 Mbit/s = full ring
+    -- network rings: full at the highest rate of the last while (it sinks
+    -- with a half-life of net_half_life seconds, never below net_min_kib);
+    -- net_max_kib = 12500 instead gives a fixed scale (100 Mbit/s)
+    net_max_kib = nil,
+    net_min_kib = 128,    -- 1 Mbit/s
+    net_half_life = 900,
     public_ip = true,     -- asks checkip.dyndns.org once per hour
     updates = true,       -- apt simulation once per hour
     temp_sensors = {'coretemp', 'k10temp', 'zenpower', 'cpu_thermal', 'thinkpad', 'acpitz'},
@@ -623,6 +628,7 @@ local function draw_filesystems(cr)
     -- one ring per partition from outside in, one text line (11 px) per ring,
     -- each line at the top end of its ring
     local cx, cy = L.fs.x, L.fs.y
+    local rows, value_w = {}, width(cr, '000GiB / 000GiB')
     for k, fs in ipairs(hw.fs) do
         local r = 55 - (k - 0.5) * 11
         local used = num(parse('${fs_used_perc ' .. fs.mnt .. '}'))
@@ -632,13 +638,36 @@ local function draw_filesystems(cr)
         local name = fs.mnt:match('^/run/media/[^/]+/(.+)$') or fs.mnt:match('^/media/[^/]+/(.+)$')
             or fs.mnt:match('^/mnt/(.+)$') or fs.mnt
         local value = trim(parse('${fs_used ' .. fs.mnt .. '}')) .. ' / ' .. trim(parse('${fs_size ' .. fs.mnt .. '}'))
-        -- a long name starts further left, at most where the CPU process names start
-        local x1 = cx - 147
-        local room = (cx - 9) - width(cr, value) - 6 - x1
-        x1 = math.max(12, x1 - math.max(0, width(cr, name) - room))
-        row(cr, x1, cx - 9, mid(cr, cy - r), name, value, width(cr, value))
+        rows[k] = { y = mid(cr, cy - r), name = name, value = value }
+        value_w = math.max(value_w, width(cr, value))
+    end
+    -- names right-aligned before the value column, long ones reach left
+    -- as far as the CPU process names
+    local x2 = cx - 9
+    local xn = x2 - value_w - 8
+    for _, rw in ipairs(rows) do
+        text(cr, xn, rw.y, fit(cr, rw.name, xn - 12), 10, S.text, 'r')
+        text(cr, x2, rw.y, rw.value, 10, S.text, 'r')
     end
     title(cr, cx - 147, cy + 7, 'FILESYSTEM')
+end
+
+-- Scale of a network ring (KiB/s for a full ring): fixed with net_max_kib,
+-- else the highest rate seen, sinking with a half-life, at least net_min_kib;
+-- each direction on its own, started anew when the interface changes
+local peaks = {}
+local function net_scale(dir, rate, iface, now)
+    if S.net_max_kib then return S.net_max_kib end
+    if S.test and S.test.net_values then return S.test.net_values.max or 12500 end
+    local p = peaks[dir]
+    if not p or p.iface ~= iface then
+        p = { iface = iface, value = 0, time = now }
+        peaks[dir] = p
+    end
+    local dt = math.max(0, now - p.time)
+    p.value = math.max(rate, p.value * 0.5 ^ (dt / S.net_half_life))
+    p.time = now
+    return math.max(p.value, S.net_min_kib)
 end
 
 local function draw_network(cr, now)
@@ -657,8 +686,9 @@ local function draw_network(cr, now)
         down, up = tv.downf or 0, tv.upf or 0
     end
     local r_down, w_down, r_up, w_up = 44.4, 14.4, 30, 9.6
-    ring(cr, cx, cy, r_down, w_down, 180, 420, down / S.net_max_kib, S.rings, 0.8)
-    ring(cr, cx, cy, r_up, w_up, 180, 420, up / S.net_max_kib, S.rings, 0.6)
+    local max_down, max_up = net_scale('down', down, iface, now), net_scale('up', up, iface, now)
+    ring(cr, cx, cy, r_down, w_down, 180, 420, down / max_down, S.rings, 0.8)
+    ring(cr, cx, cy, r_up, w_up, 180, 420, up / max_up, S.rings, 0.6)
     title_at_end(cr, cx, cy, r_down, w_down, 420, 'NETWORK')
     local x1, x2 = cx + 7, cx + 161   -- own text area: Public IP + 110 px values
     -- below the title the interface, then the WiFi network name on a line
