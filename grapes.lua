@@ -663,7 +663,7 @@ local function draw_filesystems(cr)
     -- names right-aligned before the value column, long ones reach left
     -- into the margin of the widget, long paths lose their middle levels
     local x2 = cx - 9
-    local xn = x2 - value_w - 8
+    local xn = x2 - value_w - 6   -- the gap of the other rows
     for _, rw in ipairs(rows) do
         text(cr, xn, rw.y, short_path(cr, rw.name, xn - (2 - PAD_L)), 10, S.text, 'r')
         text(cr, x2, rw.y, rw.value, 10, S.text, 'r')
