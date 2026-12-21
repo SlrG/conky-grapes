@@ -34,7 +34,7 @@ Four themes are included, each made for one kind of background (`./configure.py 
 | **`green`: green** | **`purple`: light, the colours of the original README** |
 | ![theme green](screenshot-green.png) | ![theme purple](screenshot-purple.png) |
 
-_The screenshots use test values (4 threads, 75 °C, battery, three filesystems): see `test` below. The backgrounds are the moon picture of `sample1.jpeg`, the Linux Mint wallpapers `sele_ring` and `sele_ring_green`, and the Statue of Liberty picture of the original README (popindavibe/conky-grapes)._
+_The screenshots use test values (see `test` below) for different machines: `blue` 4 threads with one ring each and Ethernet, `dark` 16 threads (8 P-cores, 8 E-cores) as segments, WiFi and a charging battery, `green` 6 threads and a VPN (WireGuard), `purple` 64 threads, Ethernet and no battery. The backgrounds are the moon picture of `sample1.jpeg`, the Linux Mint wallpapers `sele_ring` and `sele_ring_green`, and the Statue of Liberty picture of the original README (popindavibe/conky-grapes)._
 
 ## Why use it
 To tune up your desktop of course! It is under [GPLv3 License](gpl-3.0.txt), so feel free to use, study, improve and share as you please.
@@ -49,7 +49,7 @@ To tune up your desktop of course! It is under [GPLv3 License](gpl-3.0.txt), so 
   - optional: a theme with `./configure.py --theme dark` (or `blue`, `green`, `purple`; the files are in `themes/`), which writes its colours into `settings.lua`. A new theme is just another file there.
   - optional: single colours with `./configure.py --rings blue --title '#8fd3ff' --text 239,239,239 --ring-bg 3b3b3b --ring-bg-alpha 0.8`; colours given together with `--theme` take precedence over it. Colours are a name (`--list-colours` shows them), a web colour code (`#165cc4`, `#16c`) or RGB values (`22,92,196`). They are written into `settings.lua` next to `grapes.lua`, other lines there are kept, and a running conky is restarted. `./configure.py` without options asks for them too.
   - other options by hand in `settings.lua`, e.g. `return { rings = 0x43d2e5, cpu_style = 'segments' }` (defaults at the top of `grapes.lua`)
-  - for testing the layout on another machine: `test = { threads = 16, groups = {8, 8}, net = 'wifi', iface = 'wlp0s20f3', essid = 'MyNetwork', battery = 64, battery_status = 'charging', temp = 52, fs = {'/', '/home', '/boot', '/data'} }`; `mounts` and `power_supply` read another file than `/proc/mounts` and another folder than `/sys/class/power_supply`, to try ZFS or several batteries in `settings.lua` pretends this hardware; another settings file can be given with the environment variable `GRAPES_SETTINGS`
+  - for testing the layout on another machine: `test = { threads = 16, groups = {8, 8}, net = 'wifi', iface = 'wlp0s20f3', essid = 'MyNetwork', battery = 64, battery_status = 'charging', temp = 52, fs = {'/', '/home', '/boot', '/data'} }`; `net_values = { addr = '10.8.0.3', up = '12KiB', down = '640KiB', total_up = '311MiB', total_down = '4.8GiB', upf = 12, downf = 640 }` shows these values for an interface this machine does not have; `mounts` and `power_supply` read another file than `/proc/mounts` and another folder than `/sys/class/power_supply`, to try ZFS or several batteries in `settings.lua` pretends this hardware; another settings file can be given with the environment variable `GRAPES_SETTINGS`
   - start it with `conky -q -d -c ~/.conky/conky-grapes/grapes.conkyrc`
   - enjoy color combinations and spend a fairly big amount of time looking at those magic rings
 

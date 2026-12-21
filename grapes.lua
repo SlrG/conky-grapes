@@ -629,6 +629,11 @@ local function draw_network(cr, now)
         down = num(parse('${downspeedf ' .. iface .. '}'))
         up = num(parse('${upspeedf ' .. iface .. '}'))
     end
+    -- test values for an interface this machine does not have
+    local tv = S.test and S.test.net_values
+    if iface and tv then
+        down, up = tv.downf or 0, tv.upf or 0
+    end
     local r_down, w_down, r_up, w_up = 44.4, 14.4, 30, 9.6
     ring(cr, cx, cy, r_down, w_down, 180, 420, down / S.net_max_kib, S.rings, 0.8)
     ring(cr, cx, cy, r_up, w_up, 180, 420, up / S.net_max_kib, S.rings, 0.6)
@@ -655,10 +660,10 @@ local function draw_network(cr, now)
         end
         row(cr, x1, x2, yt, hw.vpn and 'VPN' or hw.wifi and 'WiFi' or 'Ethernet', iface, width(cr, iface))
         for k, l in ipairs(lines) do text(cr, x1, y_essid[k], l, 10) end
-        ip_local = trim(parse('${addr ' .. iface .. '}'))
+        ip_local = tv and tv.addr or trim(parse('${addr ' .. iface .. '}'))
         for _, d in ipairs({'up', 'down'}) do
-            rate[d] = trim(parse('${' .. d .. 'speed ' .. iface .. '}'))
-            total[d] = trim(parse('${total' .. d .. ' ' .. iface .. '}'))
+            rate[d] = tv and tv[d] or trim(parse('${' .. d .. 'speed ' .. iface .. '}'))
+            total[d] = tv and tv['total_' .. d] or trim(parse('${total' .. d .. ' ' .. iface .. '}'))
         end
     end
     row(cr, x1, x2, y_ip[1], 'Local IP', ip_local, 100)
