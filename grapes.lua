@@ -336,7 +336,7 @@ local function detect(now)
     if hw.temp == nil or hw.temp == false and now % 60 < 10 then hw.temp = find_temp() end
     -- network
     if t.net then
-        hw.iface = t.net ~= 'none' and (t.net == 'wifi' and 'wlan0' or 'eth0') or nil
+        hw.iface = t.net ~= 'none' and (t.iface or (t.net == 'wifi' and 'wlan0' or 'eth0')) or nil
         hw.wifi = t.net == 'wifi'
     else
         hw.iface = default_iface()
@@ -542,8 +542,11 @@ local function draw_filesystems(cr)
         local used = num(parse('${fs_used_perc ' .. fs.mnt .. '}'))
         ring(cr, cx, cy, r, 9.5, 0, 240, used / 100,
             level_colour(used, S.disk_warn, S.disk_crit), 0.8 - (k - 1) * 0.15)
-        row(cr, cx - 147, cx - 9, mid(cr, cy - r), fs.mnt,
-            trim(parse('${fs_used ' .. fs.mnt .. '}')) .. ' / ' .. trim(parse('${fs_size ' .. fs.mnt .. '}')), 90)
+        -- removable and extra drives by their name: /media/<user>/Data -> Data
+        local name = fs.mnt:match('^/run/media/[^/]+/(.+)$') or fs.mnt:match('^/media/[^/]+/(.+)$')
+            or fs.mnt:match('^/mnt/(.+)$') or fs.mnt
+        local value = trim(parse('${fs_used ' .. fs.mnt .. '}')) .. ' / ' .. trim(parse('${fs_size ' .. fs.mnt .. '}'))
+        row(cr, cx - 147, cx - 9, mid(cr, cy - r), name, value, width(cr, value))
     end
     title(cr, cx - 147, cy + 7, 'FILESYSTEM')
 end
@@ -563,9 +566,7 @@ local function draw_network(cr, now)
     ring(cr, cx, cy, r_up, w_up, 180, 420, up / S.net_max_kib, S.rings, 0.6)
     title_at_end(cr, cx, cy, r_down, w_down, 420, 'NETWORK')
     local x1, x2 = cx + 7, cx + 161   -- own text area: Public IP + 110 px values
-    -- interface line below the title, starting where the title starts
-    local a = math.rad(420)
-    local xt = cx + (r_down + w_down / 2) * math.sin(a) + 4
+    -- interface line below the title, starting with the other lines
     local yt = mid(cr, cy - 8)
     local y_ip = { mid(cr, cy + 5), mid(cr, cy + 16) }
     -- the same rows in every case, only the content changes
@@ -573,10 +574,15 @@ local function draw_network(cr, now)
     local rate = { up = '–', down = '–' }
     local total = { up = '', down = '' }
     if not iface then
-        row(cr, xt, x2, yt, 'offline', '')
+        row(cr, x1, x2, yt, 'offline', '')
     else
-        local kind = hw.wifi and ('WiFi  ' .. trim(parse('${wireless_essid ' .. iface .. '}'))) or 'Ethernet'
-        row(cr, xt, x2, yt, kind, iface, 40)
+        if hw.wifi then
+            -- like the original: the network name, which needs the whole line
+            local essid = S.test and S.test.essid or trim(parse('${wireless_essid ' .. iface .. '}'))
+            text(cr, x1, yt, fit(cr, 'WiFi  ' .. essid, x2 - x1), 10)
+        else
+            row(cr, x1, x2, yt, 'Ethernet', iface, width(cr, iface))
+        end
         ip_local = trim(parse('${addr ' .. iface .. '}'))
         for _, d in ipairs({'up', 'down'}) do
             rate[d] = trim(parse('${' .. d .. 'speed ' .. iface .. '}'))
@@ -645,7 +651,7 @@ local function draw_battery(cr)
     if not bat then return end
     local pct, status, time
     if bat == 'TEST' then
-        pct, status, time = S.test.battery, 'discharging', '3h 12m'
+        pct, status, time = S.test.battery, S.test.battery_status or 'discharging', '3h 12m'
     else
         pct = num(parse('${battery_percent ' .. bat .. '}'))
         status = trim(parse('${battery_status ' .. bat .. '}'))
@@ -655,8 +661,9 @@ local function draw_battery(cr)
         level_colour(pct, S.battery_warn, S.battery_crit, true), 0.8)
     title(cr, cx + 23, cy + 4, 'BATTERY')
     -- in the centre dot the first letter of the state, as in the original:
-    -- F(ull), D(ischarging), C(harging), ...
-    local letter = (status or ''):match('%a')
+    -- F(ull), D(ischarging), C(harging), ... ("charged" is full, not C)
+    local st = (status or ''):lower()
+    local letter = (st:match('^full') or st:match('^charged')) and 'F' or st:match('%a')
     if letter then
         text(cr, cx, mid(cr, cy, 11), letter:upper(), 11, 0xffffff, 'c')
     end
