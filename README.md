@@ -34,7 +34,7 @@ Four themes are included, each made for one kind of background (`./configure.py 
 | **`green`: green** | **`purple`: light, the colours of the original README** |
 | ![theme green](screenshot-green.png) | ![theme purple](screenshot-purple.png) |
 
-_The screenshots use test values (see `test` below) for different machines: `blue` 4 threads with one ring each and Ethernet, `dark` 16 threads (8 P-cores, 8 E-cores) as segments, WiFi and a charging battery, `green` 6 threads and a VPN (WireGuard), `purple` 64 threads, Ethernet and no battery. The backgrounds are the moon picture of `sample1.jpeg`, the Linux Mint wallpapers `sele_ring` and `sele_ring_green`, and the Statue of Liberty picture of the original README (popindavibe/conky-grapes)._
+_The screenshots use test values (see `test` below) for different machines: `blue` 4 threads with one ring each and Ethernet, `dark` 16 threads (8 P-cores, 8 E-cores) as segments, WiFi, two batteries (8 % red, 27 % orange) and 76 °C in the warning colour, `green` 6 threads, a VPN (WireGuard), one battery at 18 % and 91 °C in the critical colour, `purple` 64 threads, Ethernet and no battery. The backgrounds are the moon picture of `sample1.jpeg`, the Linux Mint wallpapers `sele_ring` and `sele_ring_green`, and the Statue of Liberty picture of the original README (popindavibe/conky-grapes)._
 
 ## Why use it
 To tune up your desktop of course! It is under [GPLv3 License](gpl-3.0.txt), so feel free to use, study, improve and share as you please.
