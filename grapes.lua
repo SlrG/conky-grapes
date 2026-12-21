@@ -141,6 +141,35 @@ local function mid(cr, y, size, font)
     return y - ext.y_bearing / 2
 end
 
+-- Text with digits of fixed width (tabular figures): every digit is centred
+-- in a cell as wide as the widest digit, other characters keep their width.
+-- Changing values (the seconds of the clock) then do not shift the line.
+local function text_tabular(cr, x, y, s, size, colour, align, font)
+    s = tostring(s or '')
+    cairo_select_font_face(cr, font or S.font_text, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL)
+    cairo_set_font_size(cr, size)
+    if not ext then ext = cairo_text_extents_t:create() end
+    local cell = 0
+    for d = 0, 9 do
+        cairo_text_extents(cr, tostring(d), ext)
+        cell = math.max(cell, ext.x_advance)
+    end
+    local parts, total = {}, 0
+    for ch in s:gmatch('[%z\1-\127\194-\244][\128-\191]*') do
+        cairo_text_extents(cr, ch, ext)
+        local w = ch:match('%d') and cell or ext.x_advance
+        parts[#parts + 1] = { ch, w, ext.x_advance }
+        total = total + w
+    end
+    if align == 'r' then x = x - total elseif align == 'c' then x = x - total / 2 end
+    cairo_set_source_rgba(cr, rgba(colour or S.text, 1))
+    for _, p in ipairs(parts) do
+        cairo_move_to(cr, x + (p[2] - p[3]) / 2, y)
+        cairo_show_text(cr, p[1])
+        x = x + p[2]
+    end
+end
+
 -- Width of a string in the text font
 local function width(cr, s, size)
     cairo_select_font_face(cr, S.font_text, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL)
@@ -659,7 +688,7 @@ local function draw_clock(cr)
     local y_date = top + mid(cr, 0, 13, S.font_title)   -- centre of the date
     text(cr, xr, mid(cr, y_date, 13, S.font_title), trim(parse('${time %a %x}')),
         13, S.title, 'r', S.font_title)
-    text(cr, xr, mid(cr, y_date + 22, 22, S.font_title), trim(parse('${time %X}')),
+    text_tabular(cr, xr, mid(cr, y_date + 22, 22, S.font_title), trim(parse('${time %X}')),
         22, S.text, 'r', S.font_title)
 end
 
