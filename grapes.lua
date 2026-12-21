@@ -23,7 +23,7 @@ local dir = debug.getinfo(1, 'S').source:match('^@(.*/)') or './'
 
 BASE_W, BASE_H = 460, 580
 
--- Defaults, overridden by settings.lua (written by create_config.py or by hand)
+-- Defaults, overridden by settings.lua next to this file (written by hand)
 settings = {
     scale = 1.3,
     rings = 0x92B662,     -- ring colour
@@ -42,7 +42,7 @@ settings = {
     rings_max = 6,
     net_max_kib = 12500,  -- 100 Mbit/s = full ring
     public_ip = true,     -- asks checkip.dyndns.org once per hour
-    updates = true,       -- apt simulation once per hour (cgucheck)
+    updates = true,       -- apt simulation once per hour
     temp_sensors = {'coretemp', 'k10temp', 'zenpower', 'cpu_thermal', 'thinkpad', 'acpitz'},
     temp_warn = 70, temp_crit = 85,
     disk_warn = 93, disk_crit = 98,

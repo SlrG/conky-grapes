@@ -5,6 +5,7 @@
 You can authenticate on [my gitlab server](https://gitlab.nomagic.uk/popi/conky-grapes) using your Github or Gitlab account to submit issues or merge requests.
 
 ### Updates
+- 2026-12-21: fixed layout drawn entirely by `grapes.lua`, hardware is detected at runtime. `create_config.py` and its templates are gone: position and size are set at the top of `grapes.conkyrc`, or with `configure.py`; colours and other options go into `settings.lua`.
 - 2026-12-15: works with current conky (1.19+): loads `cairo_xlib`, finds the CPU temperature sensor by name instead of a fixed hwmon number, no more crash without WiFi, ring scale from Xft.dpi (`--scale` to override), battery status without `acpi`, OS name from `/etc/os-release`, update check once per hour.
 - 2018-07-22: changed option `--arch` to `--old` with reverse meaning, so that by default we create config for freetype >= 2.8.
 - 2018-04-04: tagging first stable as reference.
@@ -17,7 +18,7 @@ This repository aims at providing you everything you need to be able to **very q
 * Metrics on temperature, cpu (maximum fixed to 8 cpu to display), disks (maximum 3 filesystem), memory (ram and swap), networking (we select the interface used as default gateway),
 and battery when relevant.
 * Visual monitoring for high temperature, low disk space and low battery charge (orange is warning, red is critical)
-* A set of pre-defined colours that allows to easily adapt your settings to different backgrounds (colors can be added/ changed in the python file fairly easily).
+* Colours that are easy to adapt to different backgrounds (in `settings.lua`, see the defaults at the top of `grapes.lua`).
 * Possibility to select different colors for the rings, the section titles, and the text.
 
 _note: the limits on cpu and filesystems are for display reason._
@@ -31,9 +32,11 @@ To tune up your desktop of course! It is under [GPLv3 License](gpl-3.0.txt), so 
 ## How to use it
 * If you already know your way around, all you need is:
   - install conky-full
-  - clone this repo to ~/conky/conky-grapes
+  - clone this repo to ~/.conky/conky-grapes
   - install the fonts
-  - use `create_config.py` to generate your configuration (use `-h` to display help)
+  - set the top left corner and the size: run `./configure.py`, which asks for them (`-h` shows the options), or edit `pos_x`, `pos_y` and `scale` at the top of `grapes.conkyrc`
+  - optional: colours and other options in `settings.lua` next to `grapes.lua`, e.g. `return { rings = 0x43d2e5, cpu_style = 'segments' }` (defaults at the top of `grapes.lua`)
+  - start it with `conky -q -d -c ~/.conky/conky-grapes/grapes.conkyrc`
   - enjoy color combinations and spend a fairly big amount of time looking at those magic rings
 
 ```
