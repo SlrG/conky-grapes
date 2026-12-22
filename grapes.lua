@@ -92,17 +92,14 @@ local function clean(s)
 end
 -- conky writes numbers in the format of the language (12,3 in German)
 local function num(s) return tonumber((trim(s):gsub(',', '.'))) or 0 end
--- While the widget is faded in, conky measures over fractions of a second:
--- held.record collects the rates and loads of the picture, held.replay gives
--- them once more to the first drawing after it
+-- While the widget is faded in, conky forgets the values nobody asks for:
+-- held.record collects those of the picture, held.replay gives them once more
+-- to the first drawing after it, which asks conky for them again
 local held = {}
 local function parse(s)
-    if held.replay and held.replay[s] then return held.replay[s] end
     local v = conky_parse(s) or ''
-    if held.record and (s:match('^%${cpu') or s:match('^%${top')
-            or s:match('speedf') or s:match('^%${diskio')) then
-        held.record[s] = v
-    end
+    if held.replay and held.replay[s] then return held.replay[s] end
+    if held.record then held.record[s] = v end
     return v
 end
 
@@ -1525,7 +1522,7 @@ local function draw_intro(cr, updates, now)
     end
     if updates <= 3 then return true end
     if not speed or intro.last then
-        held.replay, held.record = held.record, nil
+        held.replay = intro.values
         intro = { done = true }
         return false
     end
@@ -1538,6 +1535,7 @@ local function draw_intro(cr, updates, now)
         held.record = {}
         draw_widget(pc, now, 'rest')
         cairo_destroy(pc)
+        intro.values, held.record = held.record, nil
         if updates <= 6 then
             cairo_surface_destroy(picture)
             return true
