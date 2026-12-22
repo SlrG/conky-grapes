@@ -860,12 +860,13 @@ end
 -- else the highest rate seen, sinking with a half-life, at least net_min_kib;
 -- each direction on its own, started anew when the interface changes
 local peaks = {}
-local function net_scale(dir, rate, iface, now)
-    if S.net_max_kib then return S.net_max_kib end
-    if S.test and S.test.net_values then
+local function net_scale(dir, rate, iface, now, min_kib)
+    if S.test and S.test.net_values and dir:match('^[ud]') then
         local tv = S.test.net_values
         if tv['max_' .. dir] or tv.max then return tv['max_' .. dir] or tv.max end
     end
+    if S.test and S.test.io and dir == 'io' and S.test.io.max then return S.test.io.max end
+    if S.net_max_kib and dir:match('^[ud]') then return S.net_max_kib end
     local p = peaks[dir]
     if not p or p.iface ~= iface then
         p = { iface = iface, value = 0, time = now }
@@ -874,7 +875,7 @@ local function net_scale(dir, rate, iface, now)
     local dt = math.max(0, now - p.time)
     p.value = math.max(rate, p.value * 0.5 ^ (dt / S.net_half_life))
     p.time = now
-    return math.max(p.value, S.net_min_kib)
+    return math.max(p.value, min_kib or S.net_min_kib)
 end
 
 -- Short peak of a direction (half-life 20 s), for the peak mark
@@ -883,6 +884,7 @@ local function net_peak(dir, rate, now)
     if S.test and S.test.net_values and S.test.net_values['peak_' .. dir] then
         return S.test.net_values['peak_' .. dir]
     end
+    if S.test and S.test.io and S.test.io['peak_' .. dir] then return S.test.io['peak_' .. dir] end
     local p = short[dir] or { value = 0, time = now }
     p.value = math.max(rate, p.value * 0.5 ^ (math.max(0, now - p.time) / S.net_peak_half_life))
     p.time = now
@@ -1166,30 +1168,61 @@ local function draw_network(cr, now)
     end
 end
 
-local function draw_io(cr)
+-- Bytes in a string of conky like '12.3KiB' or '0B'
+local function bytes_of(v)
+    local n, unit = tostring(v or ''):match('^%s*([%d.,]+)%s*(%a*)')
+    local f = { B = 0, KiB = 1, MiB = 2, GiB = 3, TiB = 4 }
+    if not n or not f[unit] then return 0 end
+    return num(n) * 1024 ^ f[unit]
+end
+
+local function draw_io(cr, now)
     -- like the original: rings start at the bottom, one process at the start
-    -- of each ring, disk read/write inside the rings
+    -- of each ring, disk read/write inside the rings; each process with its
+    -- read + write rate, the rings full at the highest rate of the last while
+    -- (as the network), a peak mark with its value on each ring
     local cx, cy = L.io.x, L.io.y
     local radii, widths = {55, 42, 30}, {12, 11, 10}
-    local x2 = cx + 150   -- own text area: 16-char name and 100.00% / 1023.0MiB
-    -- one decimal point column for the whole block, wide enough for ',00 MiB'
+    local x2 = cx + 150   -- own text area: 16-char name and 000,00 MiB
+    -- one decimal sign column for the whole block, wide enough for ',00 MiB'
     local xdot = x2 - width(cr, ',00 MiB')
+    -- no process does more than the disks together: when a process reaps a
+    -- child, the kernel adds the child's whole IO to it at once, which
+    -- would show as a jump to many GiB/s
+    local disk_kib = (bytes_of(trim(parse('${diskio_read}'))) + bytes_of(trim(parse('${diskio_write}')))) / 1024
+    local procs = {}
     for k = 1, 3 do
-        local r = radii[k]
-        local pct = trim(parse('${top_io io_perc ' .. k .. '}'))
-        ring(cr, cx, cy, r, widths[k], 180, 420, num(pct) / 100, S.rings, 0.8 - (k - 1) * 0.2)
-        row_dot(cr, cx + 8, x2, mid(cr, cy + r), parse('${top_io name ' .. k .. '}'), pct .. ' %', 44, xdot)
+        local t = S.test and S.test.io and S.test.io[k]
+        if t then
+            procs[k] = { name = t[1], kib = (t[2] or 0) + (t[3] or 0) }
+        else
+            procs[k] = { name = trim(parse('${top_io name ' .. k .. '}')),
+                kib = math.min(disk_kib, (bytes_of(trim(parse('${top_io io_read ' .. k .. '}')))
+                    + bytes_of(trim(parse('${top_io io_write ' .. k .. '}')))) / 1024) }
+        end
     end
-    title_at_end(cr, cx, cy, radii[1], widths[1], 420, 'IO TOP')
-    -- disk rates: always one decimal, the point in the column of the
-    -- percentages and the unit in a column of its own, so nothing jumps
+    local scale = net_scale('io', procs[1].kib, 'disk', now, 1024)
+    for k = 1, 3 do
+        local r, w, p = radii[k], widths[k], procs[k]
+        ring(cr, cx, cy, r, w, 180, 420, p.kib / scale, S.rings, 0.8 - (k - 1) * 0.2)
+        local pk = net_peak('io' .. k, p.kib, now)
+        if pk >= 1 then
+            local f = math.min(1, pk / scale)
+            ring_tick(cr, cx, cy, r, w, 180, 420, f, 0xffffff, 0.9, 2)
+            arc_text(cr, cx, cy, r, 180 + f * 240, 180, 420, short_rate(pk), w >= 11 and 8 or 7, 0xffffff, S.text)
+        end
+        row_dot(cr, cx + 8, x2, mid(cr, cy + r), p.name, human_bytes(p.kib * 1024), 50, xdot)
+    end
+    -- one pixel further out, as at NETWORK: the peak mark sits at the end of the ring
+    title_at_end(cr, cx, cy, radii[1], widths[1], 420, 'IO TOP', 5)
+    -- disk rates: two decimals, the decimal sign in the column of the
+    -- processes and the unit in a column of its own, so nothing jumps
     local xunit = xdot + width(cr, ',00') + width(cr, ' ')
     for i, d in ipairs({{'disk writes', 'write', -4}, {'disk reads', 'read', 8}}) do
         local y = mid(cr, cy + d[3])
         local v = trim(parse('${diskio_' .. d[2] .. '}'))
         local n, unit = two_decimals(v):match('^([%d.,]+)%s*(%a*)$')
         text(cr, cx - 6, y, d[1], 10)
-        -- one decimal; inside conky string.format uses the separator of the language too
         text_dot(cr, xdot, y, string.format('%.2f', num(n or '0')))
         text(cr, xunit, y, unit or '', 10)
     end
@@ -1355,7 +1388,7 @@ function conky_main(scale_pct)
     -- cpu values are not valid during the first updates
     if updates > 3 then
         draw_cpu(cr)
-        draw_io(cr)
+        draw_io(cr, now)
         draw_memory(cr)
         draw_filesystems(cr)
         draw_network(cr, now)
