@@ -1099,6 +1099,8 @@ local function draw_network(cr, now)
         -- the network name right-aligned below, clear of the peak values too
         for k, l in ipairs(lines) do text(cr, x2, y_essid[k], l, 10, S.text, 'r') end
         ip_local = tv and tv.addr or trim(parse('${addr ' .. iface .. '}'))
+        -- conky says 'No Address' while the interface has no IPv4 address
+        if not ip_local:match('^%d+%.%d+%.%d+%.%d+$') then ip_local = '–' end
         for _, d in ipairs({'up', 'down'}) do
             -- always two decimals (0,00KiB), from the rate in KiB/s
             local k = d == 'up' and up or down
@@ -1112,9 +1114,11 @@ local function draw_network(cr, now)
     local rows = {}   -- { y, prefix, label, value, small number }
     rows[1] = { y_ip[1], 'Local', 'IPv4', ip_local }
     if S.public_ip then
+        -- nothing is asked before there is a local IPv4 address
+        local ask = iface and ip_local ~= '–'
         -- asked again at once on another interface or local address; a
         -- failed query leaves an empty answer ('–'), never an old address
-        local ip = iface and (tv and tv.public or background('ip',
+        local ip = ask and (tv and tv.public or background('ip',
             "wget -q -T 10 -t 2 -O - http://checkip.dyndns.org | sed -e 's/[^0-9.]//g'",
             3600, now, iface .. ' ' .. ip_local))
         -- the way out: DS-Lite or carrier NAT instead of an address that
@@ -1122,7 +1126,7 @@ local function draw_network(cr, now)
         local kind, levels
         if tv and tv.nat then
             kind, levels = nat_kind(tv.nat)
-        elseif iface then
+        elseif ask then
             kind, levels = nat_kind(background('nat',
                 'timeout 25 tracepath -n -m 6 1.1.1.1 2>/dev/null'
                 .. ' || timeout 25 traceroute -n -m 6 -q 1 -w 2 1.1.1.1 2>/dev/null',
