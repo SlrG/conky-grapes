@@ -14,7 +14,7 @@ It's not perfect, but it can point out which process is creating a bottleneck.
 
 ## What is it
 This repository aims at providing you everything you need to be able to **very quickly** build a fantastic grape-shaped lua/ conky adapted to your machine including:
-* Metrics on temperature, cpu, the 3 processes using most cpu, memory and IO, disk read and write, filesystems, memory (ram and swap), networking (we select the interface used as default gateway, WiFi or ethernet, checked again every 10 seconds), a clock,
+* Metrics on temperature, cpu, the 3 processes using most cpu, memory and IO, disk read and write, filesystems, memory (ram and swap), networking (we select the interface used as default gateway, WiFi or ethernet, checked again every second), a clock,
 and battery when relevant.
 * Any number of CPU threads: up to 6 one ring per thread like the original, above that one segment per thread (P and E cores of Intel hybrid CPUs in two groups).
 * One ring per filesystem, up to 4: `/`, `/home`, `/boot`, other partitions, `/boot/efi` if a place is left.

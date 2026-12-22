@@ -425,6 +425,30 @@ local function batteries_total(list)
     return pct, status, time, each
 end
 
+-- The interface of the default route, looked up at every drawing, so that a
+-- change of network or going offline shows at once
+local function detect_net()
+    local t = S.test or {}
+    if t.net then
+        hw.iface = t.net ~= 'none' and (t.iface or (t.net == 'wifi' and 'wlan0' or 'eth0')) or nil
+        hw.wifi = t.net == 'wifi'
+    else
+        hw.iface = default_iface()
+        hw.wifi = hw.iface and exists('/sys/class/net/' .. hw.iface .. '/wireless') or false
+    end
+    -- a VPN as default route: tun/tap (OpenVPN), WireGuard, PPP, Tailscale,
+    -- ZeroTier; tunnel devices have no hardware type (65534) or PPP (512)
+    hw.vpn = false
+    if hw.iface then
+        local typ = read_line('/sys/class/net/' .. hw.iface .. '/type')
+        hw.vpn = typ == '65534' or typ == '512' or hw.iface:match('^tun') or hw.iface:match('^tap')
+            or hw.iface:match('^wg') or hw.iface:match('^ppp') or hw.iface:match('^tailscale')
+            or hw.iface:match('^zt') or false
+        if hw.iface:match('^ww') then hw.vpn = false end   -- mobile modem, 65534 too
+        if hw.vpn then hw.wifi = false end
+    end
+end
+
 local function detect(now)
     if now < hw.next then return end
     hw.next = now + 10
@@ -448,25 +472,6 @@ local function detect(now)
         hw.groups = (p > 0 and e > 0 and p + e == hw.threads) and { p, e } or { hw.threads }
     end
     if hw.temp == nil or hw.temp == false and now % 60 < 10 then hw.temp = find_temp() end
-    -- network
-    if t.net then
-        hw.iface = t.net ~= 'none' and (t.iface or (t.net == 'wifi' and 'wlan0' or 'eth0')) or nil
-        hw.wifi = t.net == 'wifi'
-    else
-        hw.iface = default_iface()
-        hw.wifi = hw.iface and exists('/sys/class/net/' .. hw.iface .. '/wireless') or false
-    end
-    -- a VPN as default route: tun/tap (OpenVPN), WireGuard, PPP, Tailscale,
-    -- ZeroTier; tunnel devices have no hardware type (65534) or PPP (512)
-    hw.vpn = false
-    if hw.iface then
-        local typ = read_line('/sys/class/net/' .. hw.iface .. '/type')
-        hw.vpn = typ == '65534' or typ == '512' or hw.iface:match('^tun') or hw.iface:match('^tap')
-            or hw.iface:match('^wg') or hw.iface:match('^ppp') or hw.iface:match('^tailscale')
-            or hw.iface:match('^zt') or false
-        if hw.iface:match('^ww') then hw.vpn = false end   -- mobile modem, 65534 too
-        if hw.vpn then hw.wifi = false end
-    end
     if t.fs then
         hw.fs = {}
         for i, m in ipairs(t.fs) do hw.fs[i] = { mnt = m } end
@@ -1112,6 +1117,7 @@ local function draw_network(cr, now)
         text(cr, xi, y_if, fit(cr, iface, x2 - xi), 10)
         if hw.wifi then
             local essid = S.test and S.test.essid or trim(parse('${wireless_essid ' .. iface .. '}'))
+            if essid == 'off/any' then essid = '' end   -- conky's word for not connected
             if essid ~= '' then
                 -- the WiFi fan before the network name
                 local x, y = xt + 4.5, cy + 14
@@ -1434,6 +1440,7 @@ function conky_main(scale_pct)
     local updates = tonumber(parse('${updates}')) or 0
     local now = os.time()
     detect(now)
+    detect_net()
     local cs = cairo_xlib_surface_create(conky_window.display, conky_window.drawable,
         conky_window.visual, conky_window.width, conky_window.height)
     local cr = cairo_create(cs)
