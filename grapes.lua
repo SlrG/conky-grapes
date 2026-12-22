@@ -53,6 +53,7 @@ settings = {
     net_half_life = 900,
     net_peak_half_life = 20,  -- the peak mark
     public_ip = true,     -- asks checkip.dyndns.org once per hour
+    intro = true,         -- fades in at the start
     updates = true,       -- apt simulation once per hour
     temp_sensors = {'coretemp', 'k10temp', 'zenpower', 'cpu_thermal', 'thinkpad', 'acpitz'},
     temp_warn = 70, temp_crit = 85,
@@ -91,7 +92,19 @@ local function clean(s)
 end
 -- conky writes numbers in the format of the language (12,3 in German)
 local function num(s) return tonumber((trim(s):gsub(',', '.'))) or 0 end
-local function parse(s) return conky_parse(s) or '' end
+-- While the widget is faded in, conky measures over fractions of a second:
+-- held.record collects the rates and loads of the picture, held.replay gives
+-- them once more to the first drawing after it
+local held = {}
+local function parse(s)
+    if held.replay and held.replay[s] then return held.replay[s] end
+    local v = conky_parse(s) or ''
+    if held.record and (s:match('^%${cpu') or s:match('^%${top')
+            or s:match('speedf') or s:match('^%${diskio')) then
+        held.record[s] = v
+    end
+    return v
+end
 
 local function read_line(path)
     local f = io.open(path)
@@ -1471,6 +1484,90 @@ end
 
 ----------------------------------------------------------------- main ----
 
+-- everything but the clock, or only the clock
+local function draw_widget(cr, now, part)
+    cairo_save(cr)
+    cairo_scale(cr, S.scale, S.scale)
+    cairo_translate(cr, PAD_L, 0)
+    if part ~= 'clock' then
+        draw_cpu(cr)
+        draw_io(cr, now)
+        draw_memory(cr)
+        draw_filesystems(cr)
+        draw_network(cr, now)
+        draw_battery(cr)
+        draw_system(cr, now)
+    end
+    if part ~= 'rest' then draw_clock(cr) end
+    cairo_restore(cr)
+end
+
+-- Seconds since boot, in steps of 0.01
+local function uptime()
+    local f = io.open('/proc/uptime')
+    if not f then return os.time() end
+    local t = f:read('n')
+    f:close()
+    return t or os.time()
+end
+
+-- The start. conky's cpu values are not valid during the first updates, so
+-- these run faster and show nothing; then a picture of the widget, with the
+-- clock running, is faded in. Returns true while it does the drawing
+local INTRO_TIME, INTRO_STEP, WARMUP_STEP = 1.0, 0.03, 0.2   -- seconds
+local intro = {}
+local function draw_intro(cr, updates, now)
+    if intro.done then return false end
+    local speed = S.intro and conky_set_update_interval
+    if speed and not intro.interval then
+        intro.interval = conky_info and conky_info.update_interval or 1
+        speed(math.min(WARMUP_STEP, intro.interval))
+    end
+    if updates <= 3 then return true end
+    if not speed or intro.last then
+        held.replay, held.record = held.record, nil
+        intro = { done = true }
+        return false
+    end
+    local w, h = conky_window.width, conky_window.height
+    if not intro.picture then
+        -- conky knows some values only after it was asked for them, so the
+        -- first pictures are not shown
+        local picture = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h)
+        local pc = cairo_create(picture)
+        held.record = {}
+        draw_widget(pc, now, 'rest')
+        cairo_destroy(pc)
+        if updates <= 6 then
+            cairo_surface_destroy(picture)
+            return true
+        end
+        intro.picture, intro.ready = picture, updates + 5
+        speed(math.min(INTRO_STEP, intro.interval))
+    end
+    -- conky goes on measuring for a few updates (0.1 s each) after the last
+    -- question for a value; the fading would stutter meanwhile
+    if updates < intro.ready then return true end
+    intro.start = intro.start or uptime()
+    local p = math.min(1, (uptime() - intro.start) / INTRO_TIME)
+    cairo_push_group(cr)
+    cairo_set_source_surface(cr, intro.picture, 0, 0)
+    cairo_paint(cr)
+    draw_widget(cr, now, 'clock')
+    cairo_pop_group_to_source(cr)
+    cairo_paint_with_alpha(cr, p * p * (3 - 2 * p))   -- starts and ends gently
+    -- back to the normal interval just after the start of a second, or the
+    -- clock would skip a second now and then
+    if p == 1 and now ~= intro.now then
+        cairo_set_source_rgba(cr, 0, 0, 0, 0)
+        cairo_surface_destroy(intro.picture)
+        speed(intro.interval)
+        intro.last = true
+    end
+    intro.now = now
+    return true
+end
+
 function conky_main(scale_pct)
     if conky_window == nil then return end
     -- 'conky_main 130' in grapes.conkyrc: scale in percent
@@ -1483,19 +1580,10 @@ function conky_main(scale_pct)
     local cs = cairo_xlib_surface_create(conky_window.display, conky_window.drawable,
         conky_window.visual, conky_window.width, conky_window.height)
     local cr = cairo_create(cs)
-    cairo_scale(cr, S.scale, S.scale)
-    cairo_translate(cr, PAD_L, 0)
-    -- cpu values are not valid during the first updates
-    if updates > 3 then
-        draw_cpu(cr)
-        draw_io(cr, now)
-        draw_memory(cr)
-        draw_filesystems(cr)
-        draw_network(cr, now)
-        draw_battery(cr)
+    if not draw_intro(cr, updates, now) then
+        draw_widget(cr, now)
+        held.replay = nil
     end
-    draw_clock(cr)
-    draw_system(cr, now)
     cairo_destroy(cr)
     cairo_surface_destroy(cs)
 end
