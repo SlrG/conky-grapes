@@ -1291,8 +1291,7 @@ local function draw_battery(cr)
     cairo_fill(cr)
     local bat = hw.bat
     if not bat then
-        -- mains only: a lightning bolt in the dot, AC POWER as the title and
-        -- the uptime right below it
+        -- mains only: a lightning bolt in the dot and AC POWER as the title
         local k = 0.9
         local bolt = { {1.5, -8}, {-4.5, 1}, {-0.5, 1}, {-1.5, 8}, {4.5, -1}, {0.5, -1} }
         cairo_new_path(cr)
@@ -1304,7 +1303,6 @@ local function draw_battery(cr)
         cairo_set_source_rgba(cr, rgba(0xffffff, 1))
         cairo_fill(cr)
         title(cr, cx + 23, cy + 4, 'AC POWER')
-        text(cr, cx + 23, mid(cr, cy + 16), 'up ' .. trim(parse('${uptime_short}')), 10)
         return
     end
     local pct, status, time, each
@@ -1413,14 +1411,17 @@ local function draw_system(cr, now)
         os_name = hw.os_name
     end
     text(cr, BASE_W / 2 - PAD_L, 564, os_name .. '  ' .. trim(parse('${machine}')), 14, S.title, 'c', S.font_title)
+    -- below it the uptime and, if there are any, the pending updates
+    local line = 'up ' .. trim(parse('${uptime_short}'))
     if S.updates then
         local n = background('updates',
             "apt-get dist-upgrade -s --quiet=2 2>/dev/null | grep -c '^Inst'", 3600, now)
         n = tonumber(n)
         if n and n > 0 then
-            text(cr, BASE_W / 2 - PAD_L, 581, n .. ' updates pending', 10, S.text, 'c')
+            line = line .. ' · ' .. n .. (n == 1 and ' update pending' or ' updates pending')
         end
     end
+    text(cr, BASE_W / 2 - PAD_L, 581, line, 10, S.text, 'c')
 end
 
 ----------------------------------------------------------------- main ----

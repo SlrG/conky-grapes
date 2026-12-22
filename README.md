@@ -20,6 +20,7 @@ and battery when relevant.
 * One ring per filesystem, up to 4: `/`, `/home`, `/boot`, other partitions, `/boot/efi` if a place is left.
 * Date and time in the format of the system language (`LC_TIME`), e.g. `Mo 21.12.2026` / `20:44:21` in German, `Mon 12/21/2026` / `09:02:15` with `PM` below in US English. The digits of the time have a fixed width, so the line does not move with the seconds.
 * Network: the kind of connection (WiFi, Ethernet, VPN, Mobile or offline), the interface and the name of the WiFi network, a long one on two lines; current rate right after Up / Down, the total since boot with ∑, rings full at the highest rate of the last while with a mark and the value of the recent peak; local and public IPv4 and the global IPv6 address, DS-Lite or CGNAT instead of a shared public IPv4 address, a small number for two or more NAT levels.
+* The system name with the uptime and, on systems with apt, the number of pending updates below it.
 * IO TOP: the three processes with the most disk IO and their rates, scaled like the network.
 * Visual monitoring for high temperature, low disk space and low battery charge (orange is warning, red is critical)
 * Colours that are easy to adapt to different backgrounds (in `settings.lua`, see the defaults at the top of `grapes.lua`).
