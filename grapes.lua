@@ -1220,15 +1220,20 @@ local function draw_network(cr, now)
         rows[#rows + 1] = { y_ip[2], 'Public', 'IPv4', v,
             not kind and v ~= '–' and levels and levels >= 2 and tostring(levels) or nil }
     end
-    if used then
-        -- in place of the public address, which is unknown then
-        rows[1] = { y_ip[1], 'Fixed', 'IPv4', used .. ' already in use', nil, S.warn }
-        rows[2] = { y_ip[2], nil, nil, mac and 'by ' .. mac or '', nil, S.warn }
-    end
     -- IPv6: on one line if it fits, else split after the network part (the
     -- first four groups) onto two lines, nothing left out
     local ip6 = iface and (tv and tv.addr6 or ipv6_global(iface)) or nil
     local xv = xl + width(cr, 'IPv4') + 2.5 * width(cr, ' ')
+    if used then
+        -- in place of the public address, which is unknown then; the last
+        -- word goes to the second line if the first one is too long
+        local l1, l2 = used .. ' already in use', mac and 'by ' .. mac or ''
+        if width(cr, l1) > x2 - xv + 2 then
+            l1, l2 = used .. ' already in', trim('use ' .. l2)
+        end
+        rows[1] = { y_ip[1], 'Fixed', 'IPv4', l1, nil, S.warn }
+        rows[2] = { y_ip[2], nil, nil, l2, nil, S.warn }
+    end
     if ip6 and width(cr, ip6) > x2 - xv then
         local pos = 0
         for _ = 1, 4 do pos = ip6:find(':', pos + 1, true) or pos end
