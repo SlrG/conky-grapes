@@ -39,6 +39,10 @@ _The screenshots use test values (see `test` below) for different machines: `blu
 ## Why use it
 To tune up your desktop of course! It is under [GPLv3 License](gpl-3.0.txt), so feel free to use, study, improve and share as you please.
 
+Not made for this project:
+* The fonts Play (Jonas Hecksher, Playtypes, e-types AS) and Michroma (Vernon Adams) are under the SIL Open Font License 1.1, see [OFL-Play.txt](OFL-Play.txt) and [OFL-Michroma.txt](OFL-Michroma.txt).
+* The wallpapers `sele_ring` and `sele_ring_green` in two of the screenshots are from the package `mint-artwork` of Linux Mint (Copyright 2012-2018 Linux Mint, GPL-3+).
+
 
 ## How to use it
 * If you already know your way around, all you need is:
