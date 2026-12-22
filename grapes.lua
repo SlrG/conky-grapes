@@ -1004,6 +1004,24 @@ local function ipv6_global(iface)
     return table.concat(g, ':', 1, best - 1) .. '::' .. table.concat(g, ':', best + len)
 end
 
+-- The IPv4 address NetworkManager could not set on iface because another
+-- device has it, and the MAC address of that device, else nil. It repeats the warning in the journal every 30 s,
+-- so only the last 45 s count. Without NetworkManager or without the right to
+-- read the journal there is no answer
+local function ip_conflict(iface, now)
+    if not slow.conflict then os.remove(runtime .. '/conky-grapes-conflict') end
+    local out = background('conflict',
+        "journalctl -u NetworkManager --since=-45s -o cat --no-pager | sed -n '/already in use/p'", 5, now, iface)
+    local ip, mac
+    for line in (out or ''):gmatch('[^\n]+') do
+        if line:find('(' .. iface .. ')', 1, true) then
+            local a, m = line:match('IP address (%d+%.%d+%.%d+%.%d+) cannot be configured.- by host ([%x:]+)')
+            if a then ip, mac = a, m end
+        end
+    end
+    return ip, mac
+end
+
 -- An IPv6 address fitted into width w: groups from the middle left out
 -- (2003:e8:5705:…:fe19:8537)
 local function short_ipv6(cr, a, w)
@@ -1117,7 +1135,7 @@ local function draw_network(cr, now)
         text(cr, xi, y_if, fit(cr, iface, x2 - xi), 10)
         if hw.wifi then
             local essid = S.test and S.test.essid or trim(parse('${wireless_essid ' .. iface .. '}'))
-            if essid == 'off/any' then essid = '' end   -- conky's word for not connected
+            if essid == 'off/any' then essid = 'not connected' end   -- conky's word for it
             if essid ~= '' then
                 -- the WiFi fan before the network name
                 local x, y = xt + 4.5, cy + 14
@@ -1166,8 +1184,19 @@ local function draw_network(cr, now)
     -- IPv4 and IPv6 start on the line of Up and Down, Local and Public
     -- stand out to the left of it, the addresses in one column after them
     local xl = x1
-    local rows = {}   -- { y, prefix, label, value, small number }
+    local rows = {}   -- { y, prefix, label, value, small number, colour }
     rows[1] = { y_ip[1], 'Local', 'IPv4', ip_local }
+    -- no address although there is a connection: another device may have it
+    local used, mac
+    if iface and ip_local == '–' then
+        if tv then
+            used, mac = (tv.conflict or {})[1], (tv.conflict or {})[2]
+        else
+            used, mac = ip_conflict(iface, now)
+        end
+    else
+        slow.conflict = nil
+    end
     if S.public_ip then
         -- nothing is asked before there is a local IPv4 address
         local ask = iface and ip_local ~= '–'
@@ -1191,6 +1220,11 @@ local function draw_network(cr, now)
         rows[#rows + 1] = { y_ip[2], 'Public', 'IPv4', v,
             not kind and v ~= '–' and levels and levels >= 2 and tostring(levels) or nil }
     end
+    if used then
+        -- in place of the public address, which is unknown then
+        rows[1] = { y_ip[1], 'Fixed', 'IPv4', used .. ' already in use', nil, S.warn }
+        rows[2] = { y_ip[2], nil, nil, mac and 'by ' .. mac or '', nil, S.warn }
+    end
     -- IPv6: on one line if it fits, else split after the network part (the
     -- first four groups) onto two lines, nothing left out
     local ip6 = iface and (tv and tv.addr6 or ipv6_global(iface)) or nil
@@ -1204,11 +1238,11 @@ local function draw_network(cr, now)
         rows[#rows + 1] = { y_ip[3], nil, 'IPv6', ip6 or '–' }
     end
     for _, r in ipairs(rows) do
-        if r[2] then text(cr, xl - width(cr, ' '), r[1], r[2], 10, S.text, 'r') end
-        if r[3] then text(cr, xl, r[1], r[3], 10) end
+        if r[2] then text(cr, xl - width(cr, ' '), r[1], r[2], 10, r[6], 'r') end
+        if r[3] then text(cr, xl, r[1], r[3], 10, r[6]) end
         -- what is still too wide loses middle groups
-        local v = r[4]:find(':') and short_ipv6(cr, r[4], x2 - xv) or r[4]
-        text(cr, xv, r[1], v, 10)
+        local v = r[3] == 'IPv6' and short_ipv6(cr, r[4], x2 - xv) or r[4]
+        text(cr, xv, r[1], v, 10, r[6])
         if r[5] then text(cr, xv + width(cr, v) + 1, r[1] - 3, r[5], 7) end
     end
     -- Up and Down: the current rate right after the label (decimal points
