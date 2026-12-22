@@ -51,7 +51,6 @@ settings = {
     net_max_kib = nil,
     net_min_kib = 128,    -- 1 Mbit/s
     net_half_life = 900,
-    net_ip_left = -24,    -- left edge of the address labels, from the ring centre
     net_peak_half_life = 20,  -- the peak mark
     public_ip = true,     -- asks checkip.dyndns.org once per hour
     updates = true,       -- apt simulation once per hour
@@ -1104,16 +1103,11 @@ local function draw_network(cr, now)
             total[d] = two_decimals(tv and tv['total_' .. d] or read_total(iface, d))
         end
     end
-    -- labels on the left, in below the rings towards the clock (at
-    -- net_ip_left from the ring centre), the addresses left-aligned in a
-    -- column after them
-    local xl = cx + S.net_ip_left
-    local xv = xl + width(cr, 'Public IPv4') + 2.5 * width(cr, ' ')
-    local function ip_row(y, label, value)
-        if label then text(cr, xl, y, label, 10) end
-        text(cr, xv, y, value, 10)
-    end
-    ip_row(y_ip[1], 'Local IPv4', ip_local)
+    -- IPv4 and IPv6 start on the line of Up and Down, Local and Public
+    -- stand out to the left of it, the addresses in one column after them
+    local xl = x1
+    local rows = {}   -- { y, prefix, label, value, small number }
+    rows[1] = { y_ip[1], 'Local', 'IPv4', ip_local }
     if S.public_ip then
         -- asked again at once on another interface or local address; a
         -- failed query leaves an empty answer ('–'), never an old address
@@ -1131,28 +1125,29 @@ local function draw_network(cr, now)
                 .. ' || timeout 25 traceroute -n -m 6 -q 1 -w 2 1.1.1.1 2>/dev/null',
                 3600, now, iface .. ' ' .. ip_local))
         end
-        if kind then
-            ip_row(y_ip[2], 'Public IPv4', kind)
-        else
-            local v = (ip and ip ~= '') and ip or '–'
-            ip_row(y_ip[2], 'Public IPv4', v)
-            if levels and levels >= 2 and v ~= '–' then
-                text(cr, xv + width(cr, v) + 1, y_ip[2] - 3, tostring(levels), 7)
-            end
-        end
+        local v = kind or ((ip and ip ~= '') and ip or '–')
+        rows[#rows + 1] = { y_ip[2], 'Public', 'IPv4', v,
+            not kind and v ~= '–' and levels and levels >= 2 and tostring(levels) or nil }
     end
-    local ip6 = iface and (tv and tv.addr6 or ipv6_global(iface)) or nil
     -- IPv6: on one line if it fits, else split after the network part (the
     -- first four groups) onto two lines, nothing left out
-    local room = x2 - xv
-    if ip6 and width(cr, ip6) > room then
+    local ip6 = iface and (tv and tv.addr6 or ipv6_global(iface)) or nil
+    local xv = xl + width(cr, 'IPv4') + 2.5 * width(cr, ' ')
+    if ip6 and width(cr, ip6) > x2 - xv then
         local pos = 0
         for _ = 1, 4 do pos = ip6:find(':', pos + 1, true) or pos end
-        local head, tail = ip6:sub(1, pos), ip6:sub(pos + 1)
-        ip_row(y_ip[3], 'IPv6', head)
-        ip_row(y_ip[4], nil, short_ipv6(cr, tail, room))
+        rows[#rows + 1] = { y_ip[3], nil, 'IPv6', ip6:sub(1, pos) }
+        rows[#rows + 1] = { y_ip[4], nil, nil, ip6:sub(pos + 1) }
     else
-        ip_row(y_ip[3], 'IPv6', ip6 and short_ipv6(cr, ip6, room) or '–')
+        rows[#rows + 1] = { y_ip[3], nil, 'IPv6', ip6 or '–' }
+    end
+    for _, r in ipairs(rows) do
+        if r[2] then text(cr, xl - width(cr, ' '), r[1], r[2], 10, S.text, 'r') end
+        if r[3] then text(cr, xl, r[1], r[3], 10) end
+        -- what is still too wide loses middle groups
+        local v = r[4]:find(':') and short_ipv6(cr, r[4], x2 - xv) or r[4]
+        text(cr, xv, r[1], v, 10)
+        if r[5] then text(cr, xv + width(cr, v) + 1, r[1] - 3, r[5], 7) end
     end
     -- Up and Down: the current rate right after the label (decimal points
     -- in one column), the total since boot at the right edge with a sum sign
