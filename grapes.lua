@@ -972,7 +972,7 @@ local function arc_text(cr, cx, cy, r, a, a0, a1, s, size, colour, outside)
 end
 
 -- First global IPv6 address of iface (not link-local, not fc00::/7), written
--- short (2003:e8:5705::1); nil if there is none
+-- short (2001:db8:1f0a::1); nil if there is none
 local function ipv6_global(iface)
     local f = io.open('/proc/net/if_inet6')
     if not f then return nil end
@@ -1023,7 +1023,7 @@ local function ip_conflict(iface, now)
 end
 
 -- An IPv6 address fitted into width w: groups from the middle left out
--- (2003:e8:5705:…:fe19:8537)
+-- (2001:db8:1f0a:…:fe8a:14c7)
 local function short_ipv6(cr, a, w)
     if width(cr, a) <= w then return a end
     local g = {}
