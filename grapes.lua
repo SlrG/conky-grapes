@@ -24,7 +24,7 @@ local dir = debug.getinfo(1, 'S').source:match('^@(.*/)') or './'
 -- Canvas of the design. PAD_L: margin on the left, so that a long time
 -- (12-hour clock with seconds and AM/PM) still fits left of the clock rings.
 PAD_L = 12
-BASE_W, BASE_H = 512, 590
+BASE_W, BASE_H = 512, 598
 
 -- Defaults, overridden by settings.lua next to this file (written by hand)
 settings = {
@@ -77,6 +77,18 @@ local S = settings
 ---------------------------------------------------------------- helpers ----
 
 local function trim(s) return (s or ''):match('^%s*(.-)%s*$') end
+-- Without bytes that are no UTF-8 (process names cut by the kernel, network
+-- names in Latin-1): one bad string stops all further drawing of cairo
+local function clean(s)
+    s = tostring(s or '')
+    if not utf8 then return s end
+    local ok, pos = utf8.len(s)
+    while not ok do
+        s = s:sub(1, pos - 1) .. s:sub(pos + 1)
+        ok, pos = utf8.len(s)
+    end
+    return s
+end
 -- conky writes numbers in the format of the language (12,3 in German)
 local function num(s) return tonumber((trim(s):gsub(',', '.'))) or 0 end
 local function parse(s) return conky_parse(s) or '' end
@@ -129,7 +141,7 @@ end
 local ext
 -- align: 'l', 'r' or 'c' relative to x; y is the baseline
 local function text(cr, x, y, s, size, colour, align, font, bold)
-    s = tostring(s or '')
+    s = clean(s)
     cairo_select_font_face(cr, font or S.font_text, CAIRO_FONT_SLANT_NORMAL,
         bold and CAIRO_FONT_WEIGHT_BOLD or CAIRO_FONT_WEIGHT_NORMAL)
     cairo_set_font_size(cr, size)
@@ -186,7 +198,7 @@ local function width(cr, s, size, font)
     cairo_select_font_face(cr, font or S.font_text, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL)
     cairo_set_font_size(cr, size or 10)
     if not ext then ext = cairo_text_extents_t:create() end
-    cairo_text_extents(cr, s, ext)
+    cairo_text_extents(cr, clean(s), ext)
     return ext.x_advance
 end
 
@@ -228,13 +240,13 @@ end
 
 -- Fit a string into width w (font size 11), cutting with '…'
 local function fit(cr, s, w)
-    s = trim(s)
+    s = clean(trim(s))
     if not ext then ext = cairo_text_extents_t:create() end
     cairo_select_font_face(cr, S.font_text, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL)
     cairo_set_font_size(cr, 10)
     cairo_text_extents(cr, s, ext)
     while ext.x_advance > w and #s > 1 do
-        s = s:sub(1, -2)
+        s = s:gsub('[%z\1-\127\194-\244][\128-\191]*$', '')
         cairo_text_extents(cr, s .. '…', ext)
         if ext.x_advance <= w then return s .. '…' end
     end
@@ -260,21 +272,25 @@ local function short_path(cr, s, w)
     return fit(cr, s, w)
 end
 
--- Split s into at most two lines of width w: break after the last space,
--- '-' or '_' that fits, else inside the word; the second line is cut if needed
-local function wrap2(cr, s, w)
-    s = trim(s)
+-- Split s into at most two lines if it is wider than w: the first one leaves
+-- room for a mark at its end, the second one, never shorter than the first,
+-- may be w2 wide and is cut only beyond that
+local function wrap2(cr, s, w, mark, w2)
+    s = clean(trim(s))
     if width(cr, s) <= w then return { s } end
-    local cut = 1
-    while cut < #s and width(cr, s:sub(1, cut + 1)) <= w do cut = cut + 1 end
-    local head = s:sub(1, cut)
-    local soft = head:match('^.*()[ _%-]')
-    if soft and soft > #head / 2 then cut = soft end
-    -- do not split a UTF-8 character
-    while cut > 1 and s:byte(cut + 1) and s:byte(cut + 1) >= 128 and s:byte(cut + 1) < 192 do
-        cut = cut - 1
+    -- the longest first part that is not longer than the rest and leaves
+    -- room for the mark: after a space, _ or -, else anywhere
+    local soft, hard, pos = nil, nil, 0
+    for ch in s:gmatch('[%z\1-\127\194-\244][\128-\191]*') do
+        pos = pos + #ch
+        local a, b = trim(s:sub(1, pos)), trim(s:sub(pos + 1))
+        local wa, wb = width(cr, a), width(cr, b)
+        if wa > w - mark or wa > wb then break end
+        hard = { a, b }
+        if ch:match('[ _%-]') and wb <= w2 then soft = hard end
     end
-    return { trim(s:sub(1, cut)), fit(cr, s:sub(cut + 1), w) }
+    local l = soft or hard or { s, '' }
+    return { l[1], fit(cr, l[2], w2) }
 end
 
 -- name ........ value, in a row from x1 to x2
@@ -448,6 +464,7 @@ local function detect(now)
         hw.vpn = typ == '65534' or typ == '512' or hw.iface:match('^tun') or hw.iface:match('^tap')
             or hw.iface:match('^wg') or hw.iface:match('^ppp') or hw.iface:match('^tailscale')
             or hw.iface:match('^zt') or false
+        if hw.iface:match('^ww') then hw.vpn = false end   -- mobile modem, 65534 too
         if hw.vpn then hw.wifi = false end
     end
     if t.fs then
@@ -503,11 +520,11 @@ end
 local L = {
     cpu = { x = 165, y = 120 },
     mem = { x = 318, y = 249 },
-    fs = { x = 190, y = 288 },
-    net = { x = 286, y = 375 },
+    fs = { x = 182, y = 292 },
+    net = { x = 288, y = 383 },
     io = { x = 330, y = 110 },
-    bat = { x = 268, y = 500 },
-    clock = { x = 205, y = 442 },
+    bat = { x = 268, y = 508 },
+    clock = { x = 198, y = 450 },
 }
 
 -- Original style: one ring per thread (at most rings_max), from outside in.
@@ -827,9 +844,9 @@ local function draw_filesystems(cr)
     local rows = {}
     local df = df_values(os.time()) or {}
     for k, fs in ipairs(hw.fs) do
-        local r = 55 - (k - 0.5) * 11
+        local r = 64.5 - (k - 0.5) * 12.5
         local used = num(parse('${fs_used_perc ' .. fs.mnt .. '}'))
-        ring(cr, cx, cy, r, 9.5, 0, 240, used / 100,
+        ring(cr, cx, cy, r, 11, 0, 240, used / 100,
             level_colour(used, S.disk_warn, S.disk_crit), 0.8 - (k - 1) * 0.15)
         -- removable and extra drives by their name: /media/<user>/Data -> Data
         local name = fs.mnt:match('^/run/media/[^/]+/(.+)$') or fs.mnt:match('^/media/[^/]+/(.+)$')
@@ -1044,12 +1061,12 @@ local function draw_network(cr, now)
     if iface and tv then
         down, up = tv.downf or 0, tv.upf or 0
     end
-    local r_down, w_down, r_up, w_up = 44.4, 14.4, 30, 9.6
+    local r_down, w_down, r_up, w_up = 51, 15, 36, 10
     local max_down, max_up = net_scale('down', down, iface, now), net_scale('up', up, iface, now)
     ring(cr, cx, cy, r_down, w_down, 180, 420, down / max_down, S.rings, 0.8)
     ring(cr, cx, cy, r_up, w_up, 180, 420, up / max_up, S.rings, 0.6)
     -- one pixel further out: the peak mark sits at the end of the ring
-    title_at_end(cr, cx, cy, r_down, w_down, 420, 'NETWORK', 5)
+    title_at_end(cr, cx, cy, r_down, w_down, 420, 'NETWORK', 8)
     -- a white mark at the peak of the last seconds on each ring, its value
     -- along the ring right after it (past the end of the ring if need be)
     if iface then
@@ -1063,41 +1080,73 @@ local function draw_network(cr, now)
         end
     end
     local x1, x2 = cx + 7, cx + 163   -- own text area: Public IP + 112 px values
-    -- below the title the interface, then the WiFi network name on a line
-    -- of its own; Up and Down at their rings; the addresses below them
-    local yt, y_essid = mid(cr, cy + 1), { mid(cr, cy + 13) }
-    local y_ip = { mid(cr, cy + 59), mid(cr, cy + 70), mid(cr, cy + 81), mid(cr, cy + 92) }
+    -- below the title the kind of connection, the interface and the WiFi
+    -- network name (on two lines if it is long), right of the peak values
+    -- past the end of the rings; Up and Down at their rings; the addresses
+    -- below them. Every line has its place, nothing moves when one is empty
+    local y_line, y_line2 = mid(cr, cy + 11), mid(cr, cy + 22)
+    local y_state, y_if = mid(cr, cy - 12.5), mid(cr, cy - 1)
+    local xt = cx + (r_down + w_down / 2) * math.sin(math.rad(60)) + 8   -- left edge of NETWORK
+    local y_ip = { mid(cr, cy + 66), mid(cr, cy + 77), mid(cr, cy + 88), mid(cr, cy + 99) }
     -- the same rows in every case, only the content changes
     local ip_local = '–'
     local rate = { up = '–', down = '–' }
     local total = { up = '', down = '' }
     if not iface then
-        row(cr, x1, x2, yt, 'offline', '')
+        text(cr, xt, y_state, 'offline', 10)
     else
-        local lines = {}
+        local kind = hw.vpn and 'VPN' or hw.wifi and 'WiFi' or iface:match('^ww') and 'Mobile' or 'Ethernet'
+        text(cr, xt, y_state, kind, 10)
+        local xi = xt + 12
+        -- three small boxes joined by lines: a network
+        local x, y = xt, cy - 1
+        cairo_set_source_rgba(cr, rgba(S.text, 1))
+        cairo_rectangle(cr, x + 2.5, y - 4, 4, 3)
+        cairo_rectangle(cr, x, y + 1, 4, 3)
+        cairo_rectangle(cr, x + 5, y + 1, 4, 3)
+        cairo_rectangle(cr, x + 4.1, y - 1, 0.8, 1.2)
+        cairo_rectangle(cr, x + 1.6, y - 0.4, 5.8, 0.8)
+        cairo_rectangle(cr, x + 1.6, y, 0.8, 1)
+        cairo_rectangle(cr, x + 6.6, y, 0.8, 1)
+        cairo_fill(cr)
+        text(cr, xi, y_if, fit(cr, iface, x2 - xi), 10)
         if hw.wifi then
             local essid = S.test and S.test.essid or trim(parse('${wireless_essid ' .. iface .. '}'))
-            lines = wrap2(cr, essid, x2 - x1)
-            if #lines > 1 then  -- a long name on two lines: all three lines a bit higher
-                yt, y_essid = mid(cr, cy - 6), { mid(cr, cy + 5), mid(cr, cy + 16) }
+            if essid ~= '' then
+                -- the WiFi fan before the network name
+                local x, y = xt + 4.5, cy + 14
+                cairo_set_source_rgba(cr, rgba(S.text, 1))
+                cairo_new_path(cr)
+                cairo_arc(cr, x, y, 1.1, 0, 2 * math.pi)
+                cairo_fill(cr)
+                cairo_set_line_width(cr, 1.1)
+                for _, ra in ipairs({3.4, 6}) do
+                    cairo_new_path(cr)
+                    cairo_arc(cr, x, y, ra, math.rad(-135), math.rad(-45))
+                    cairo_stroke(cr)
+                end
+            end
+            local l = wrap2(cr, essid, x2 - xi, 11, x2 - x1)
+            text(cr, xi, y_line, l[1], 10)
+            if l[2] then
+                -- a small return arrow after the first part: the name goes on
+                local x, y = xi + width(cr, l[1]) + 4, cy + 12.5
+                cairo_new_path(cr)
+                cairo_move_to(cr, x + 6, y - 4.5)
+                cairo_line_to(cr, x + 6, y)
+                cairo_line_to(cr, x, y)
+                cairo_move_to(cr, x + 2, y - 2)
+                cairo_line_to(cr, x, y)
+                cairo_line_to(cr, x + 2, y + 2)
+                cairo_set_line_width(cr, 0.9)
+                cairo_set_source_rgba(cr, rgba(S.text, 0.6))
+                cairo_stroke(cr)
+                -- the rest centred below the first part, further left only if
+                -- it would pass the right edge
+                local wr = width(cr, l[2])
+                text(cr, math.max(x1, math.min(xi + (width(cr, l[1]) - wr) / 2, x2 - wr)), y_line2, l[2], 10)
             end
         end
-        -- the kind right before the interface name, so the left part stays
-        -- free for the peak value past the end of a ring; never left of the
-        -- title (close to it: on its edge), and if both do not fit there the
-        -- line moves down a row (Ethernet has no network name line)
-        local kind = hw.vpn and 'VPN' or hw.wifi and 'WiFi' or 'Ethernet'
-        local xt = cx + (r_down + w_down / 2) * math.sin(math.rad(60)) + 5   -- left edge of NETWORK
-        local xk = x2 - width(cr, iface) - 5 - width(cr, kind)
-        if xk < xt and #lines == 0 then
-            yt, xk = y_essid[1], math.max(x1, xk)
-        elseif xk < xt + 6 then
-            xk = xt
-        end
-        text(cr, x2, yt, fit(cr, iface, x2 - xk - width(cr, kind) - 5), 10, S.text, 'r')
-        text(cr, xk, yt, kind, 10)
-        -- the network name right-aligned below, clear of the peak values too
-        for k, l in ipairs(lines) do text(cr, x2, y_essid[k], l, 10, S.text, 'r') end
         ip_local = tv and tv.addr or trim(parse('${addr ' .. iface .. '}'))
         -- conky says 'No Address' while the interface has no IPv4 address
         if not ip_local:match('^%d+%.%d+%.%d+%.%d+$') then ip_local = '–' end
@@ -1363,13 +1412,13 @@ local function draw_system(cr, now)
         hw.os_name = os_name or 'Linux'
         os_name = hw.os_name
     end
-    text(cr, BASE_W / 2 - PAD_L, 556, os_name .. '  ' .. trim(parse('${machine}')), 14, S.title, 'c', S.font_title)
+    text(cr, BASE_W / 2 - PAD_L, 564, os_name .. '  ' .. trim(parse('${machine}')), 14, S.title, 'c', S.font_title)
     if S.updates then
         local n = background('updates',
             "apt-get dist-upgrade -s --quiet=2 2>/dev/null | grep -c '^Inst'", 3600, now)
         n = tonumber(n)
         if n and n > 0 then
-            text(cr, BASE_W / 2 - PAD_L, 573, n .. ' updates pending', 10, S.text, 'c')
+            text(cr, BASE_W / 2 - PAD_L, 581, n .. ' updates pending', 10, S.text, 'c')
         end
     end
 end
