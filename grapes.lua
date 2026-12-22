@@ -913,8 +913,9 @@ end
 
 -- Text along a ring (centre line radius r), right after the angle a
 -- (degrees, 0 = top, clockwise), past the end of the arc a0..a1 if need
--- be; upright to read also on the lower half of the ring
-local function arc_text(cr, cx, cy, r, a, a0, a1, s, size, colour)
+-- be (there in the colour outside, as the ring no longer lies below the
+-- letters); upright to read also on the lower half of the ring
+local function arc_text(cr, cx, cy, r, a, a0, a1, s, size, colour, outside)
     cairo_select_font_face(cr, S.font_text, CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL)
     cairo_set_font_size(cr, size)
     if not ext then ext = cairo_text_extents_t:create() end
@@ -931,10 +932,10 @@ local function arc_text(cr, cx, cy, r, a, a0, a1, s, size, colour)
     -- flipped: read left to right against the clock, baseline outside
     local rb = flip and r + size * 0.35 or r - size * 0.35
     local ang = flip and from + span or from
-    cairo_set_source_rgba(cr, rgba(colour, 1))
     for i, ch in ipairs(chars) do
         local da = math.deg(widths[i] / rb)
         local c = flip and ang - da / 2 or ang + da / 2
+        cairo_set_source_rgba(cr, rgba((c > a1 and outside) or colour, 1))
         local rad = math.rad(c)
         cairo_save(cr)
         cairo_translate(cr, cx + rb * math.sin(rad), cy - rb * math.cos(rad))
@@ -1055,7 +1056,7 @@ local function draw_network(cr, now)
             local f = math.min(1, pk / d[2])
             ring_tick(cr, cx, cy, d[3], d[4], 180, 420, f, 0xffffff, 0.9, 2)
             if pk >= 1 then
-                arc_text(cr, cx, cy, d[3], 180 + f * 240, 180, 420, short_rate(pk), d[6], 0xffffff)
+                arc_text(cr, cx, cy, d[3], 180 + f * 240, 180, 420, short_rate(pk), d[6], 0xffffff, S.text)
             end
         end
     end
