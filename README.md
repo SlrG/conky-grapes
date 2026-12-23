@@ -1,5 +1,7 @@
 # conky-grapes
 
+![](https://pic.nomagic.uk/R9WuT0MJ)
+
 **On Windows?** The same design is available as a skin for Rainmeter: [rainmeter-grapes](https://github.com/SlrG/rainmeter-grapes).
 
 **The Github repository is only a mirror, only for visibility purppose.** I use GitLab CE for my own projects (which now has mirroring feature on Community Edition).
@@ -7,7 +9,7 @@
 You can authenticate on [my gitlab server](https://gitlab.nomagic.uk/popi/conky-grapes) using your Github or Gitlab account to submit issues or merge requests.
 
 ### Updates
-- 2026-12: rework for current conky (1.19 and later, tested with 1.22). The layout is drawn entirely by `grapes.lua` and the hardware is detected at runtime, so `create_config.py` and its templates are gone: position and size are set with `configure.py` or at the top of `grapes.conkyrc`, colours and other options go into `settings.lua`, and four themes are included. Any number of CPU threads (P and E cores in groups), up to four filesystems, one or two batteries or mains power, WiFi, Ethernet, mobile modem and VPN, IPv4 and IPv6, values with two decimals in aligned columns, warning colours, and IO TOP and the network with rates scaled to the recent peak. If you start conky through a script that calls `create_config.py`, start `grapes.conkyrc` directly instead (see below).
+- 2026-12: rework for current conky (1.19 and later, tested with 1.22). The layout is drawn entirely by `grapes.lua` and the hardware is detected at runtime, so `create_config.py` and its templates are gone: position and size are set with `configure.py` or at the top of `grapes.conkyrc`, colours and other options go into `settings.lua`, and five themes are included. Any number of CPU threads (P and E cores in groups), up to four filesystems, one or two batteries or mains power, WiFi, Ethernet, mobile modem and VPN, IPv4 and IPv6, values with two decimals in aligned columns, warning colours, and IO TOP and the network with rates scaled to the recent peak. If you start conky through a script that calls `create_config.py`, start `grapes.conkyrc` directly instead (see below).
 - 2018-07-22: changed option `--arch` to `--old` with reverse meaning, so that by default we create config for freetype >= 2.8.
 - 2018-04-04: tagging first stable as reference.
 - 2018-01-28: Activating mirror between gitlab and github for this project. Also latest updates should allow the script to work on gnome-shell (though there might still be shome issues).
@@ -28,13 +30,15 @@ and battery when relevant.
 * Colours that are easy to adapt to different backgrounds (in `settings.lua`, see the defaults at the top of `grapes.lua`).
 * Possibility to select different colors for the rings, the section titles, the text and the ring background, with `configure.py` (names, web colour codes or RGB values).
 
-Four themes are included, each made for one kind of background (`./configure.py --theme NAME`). Without a theme or colours of your own, conky-grapes uses `purple`, the colours of the original README.
+Five themes are included, each made for one kind of background (`./configure.py --theme NAME`). Without a theme or colours of your own, conky-grapes uses `purple`, the colours of the original README.
 
 | `blue`: dark blue, the colours of `sample1.jpeg` | `dark`: dark or almost black |
 |---|---|
 | ![theme blue](screenshot.png) | ![theme dark](screenshot-dark.png) |
 | **`green`: green** | **`purple`: light, the colours of the original README** |
 | ![theme green](screenshot-green.png) | ![theme purple](screenshot-purple.png) |
+
+The fifth theme, `orange`, is for dark brown and orange backgrounds. Its colours come from the desktop in the picture at the top of this page. Its warning colour is yellow, because the orange of the other themes would not stand out.
 
 _The screenshots use test values (see `test` below) for different machines: `blue` 4 threads with one ring each and Ethernet, `dark` 16 threads (8 P-cores, 8 E-cores) as segments, WiFi behind two routers (double NAT, the small 2), two batteries (8 % red, 27 % orange) and 76 °C in the warning colour, `green` 6 threads, a VPN (WireGuard) over carrier NAT (CGNAT), one battery at 18 % and 91 °C in the critical colour, `purple` 64 threads, Ethernet on DS-Lite and no battery. All addresses are documentation addresses. The backgrounds are the moon picture of `sample1.jpeg`, the Linux Mint wallpapers `sele_ring` and `sele_ring_green`, and the Statue of Liberty picture of the original README (popindavibe/conky-grapes)._
 
@@ -52,7 +56,7 @@ Not made for this project:
   - clone this repo to ~/.conky/conky-grapes
   - install the fonts
   - set the top left corner and the size: run `./configure.py`, which asks for them (`-h` shows the options), or edit `pos_x`, `pos_y` and `scale` at the top of `grapes.conkyrc`. `configure.py` asks in pixels of your monitor, and scale 100 is as large as the rest of your desktop: with fractional scaling (e.g. Cinnamon at 125 %, where the X screen is drawn larger than the monitor and Xft.dpi is raised) it converts the values for conky; `--raw` gives them as conky gets them. In `grapes.conkyrc` the values are pixels of the X screen, and scale 100 is the design size of 512 x 598 px. `configure.py` stops a conky running with `grapes.conkyrc` before it writes the file and starts it again afterwards; after editing by hand, restart conky yourself (conky 1.22 can crash when it reloads the changed file on its own)
-  - optional: a theme with `./configure.py --theme dark` (or `blue`, `green`, `purple`; the files are in `themes/`), which writes its colours into `settings.lua`. A new theme is just another file there.
+  - optional: a theme with `./configure.py --theme dark` (or `blue`, `green`, `orange`, `purple`; the files are in `themes/`), which writes its colours, the warning colour included, into `settings.lua`. A new theme is just another file there.
   - optional: single colours with `./configure.py --rings blue --title '#8fd3ff' --text 239,239,239 --ring-bg 3b3b3b --ring-bg-alpha 0.8`; colours given together with `--theme` take precedence over it. Colours are a name (`--list-colours` shows them), a web colour code (`#165cc4`, `#16c`) or RGB values (`22,92,196`). They are written into `settings.lua` next to `grapes.lua`, other lines there are kept, and a running conky is restarted. `./configure.py` without options asks for them too.
   - other options by hand in `settings.lua`, e.g. `return { rings = 0x43d2e5, cpu_style = 'segments' }` (defaults at the top of `grapes.lua`). The network rings are full at the highest rate of the last while, which sinks slowly (half-life 15 minutes); `net_max_kib = 12500` gives a fixed scale instead (100 Mbit/s). A white mark on each ring shows the peak of the last seconds with its value. IO TOP shows the read and write rate of each process in the same way (it used to show each process's share of all disk activity, which jumped between 0 and 100 %). Instead of a public IPv4 address that cannot be reached from outside, the widget shows DS-Lite or CGNAT, and a small number after the address counts NAT levels (two routers in a row); it looks at the first hops with `tracepath` or `traceroute` after each change of network. At the start the widget fades in as a whole once conky has its first values; `intro = false` shows it at once.
   - for testing the layout on another machine, a `test` table in `settings.lua` pretends other hardware (another settings file can be given with the environment variable `GRAPES_SETTINGS`):

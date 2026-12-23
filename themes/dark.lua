@@ -6,4 +6,5 @@ return {
     text = 0xefefef,
     ring_bg = 0xffffff,    -- white, 30 % opaque: empty ring parts stay visible on black
     ring_bg_alpha = 0.3,
+    warn = 0xff7200,       -- orange
 }

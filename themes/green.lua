@@ -6,4 +6,5 @@ return {
     text = 0xefefef,
     ring_bg = 0x3b3b3b,    -- dark grey
     ring_bg_alpha = 1,
+    warn = 0xff7200,       -- orange
 }

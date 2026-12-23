@@ -50,6 +50,7 @@ COLOUR_KEYS = (('rings', 'rings', 'rings'),
 
 THEMES = Path(__file__).resolve().parent / 'themes'
 ALPHA = 'ring_bg_alpha'  # opacity factor of the ring background, 0 to 1
+WARN = 'warn'            # warning colour, set by the themes only
 OWN = 'own'              # answer to the theme question for single colours
 
 # the names of the former create_config.py
@@ -114,7 +115,7 @@ def theme_arg(value):
 
 
 def load_theme(name):
-    """Colours and ring_bg_alpha set in themes/<name>.lua."""
+    """Colours, ring_bg_alpha and warn set in themes/<name>.lua."""
     return read_colours((THEMES / (name + '.lua')).read_text(), {}, only_set=True)
 
 
@@ -131,6 +132,8 @@ def describe(values):
              for key, _, what in COLOUR_KEYS if key in values]
     if ALPHA in values:
         parts.append('{:g} % opaque'.format(values[ALPHA] * 100))
+    if WARN in values:
+        parts.append('warnings ' + colour_name(values[WARN]))
     return ', '.join(parts)
 
 
@@ -159,7 +162,7 @@ def _setting_matches(text, key):
 def default_colours(lua_file):
     """Defaults from the settings table at the top of grapes.lua."""
     values = {'rings': 0xd70751, 'title': 0xd70751, 'text': 0x323232, 'ring_bg': 0x3b3b3b,
-              ALPHA: 1.0}
+              ALPHA: 1.0, WARN: 0xff7200}
     try:
         text = lua_file.read_text()
     except OSError:
@@ -172,10 +175,10 @@ def default_colours(lua_file):
 
 
 def read_colours(text, defaults, only_set=False):
-    """Colours and ring_bg_alpha from a settings file over the defaults
+    """Colours, ring_bg_alpha and warn from a settings file over the defaults
     (only_set: only the values the file sets)."""
     values = {} if only_set else dict(defaults)
-    for key in [k for k, _, _ in COLOUR_KEYS] + [ALPHA]:
+    for key in [k for k, _, _ in COLOUR_KEYS] + [ALPHA, WARN]:
         for m in _setting_matches(text, key):
             try:
                 v = m.group(2).strip()
